@@ -1,4 +1,4 @@
-// IAVis: IA Real-Time Rendering Library
+// IAVis: IA Real-Time Visualization Library
 // Copyright (C) 2026 IAS (ias@iasoft.dev)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,517 +13,486 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <iavis/iavis.hpp>
-
-#include <base.hpp>
-#include <iaghi/utils.hpp>
+#include <iavis_internal.hpp>
 
 namespace iavis
 {
-  const Vec<VertexUnlit2DGeometry> QUAD_VERTICES = {
-      {{-1.0f, -1.0f}, {0.0f, 0.0f}},
-      {{1.0f, -1.0f}, {1.0f, 0.0f}},
-      {{1.0f, 1.0f}, {1.0f, 1.0f}},
-      {{-1.0f, 1.0f}, {0.0f, 1.0f}},
-  };
+  auto create_pipelines(Instance instance) -> Result<void>;
+  auto create_default_geometries(Instance instance) -> Result<void>;
+  auto create_default_textures_and_materials(Instance instance) -> Result<void>;
 
-  const Vec<u32> QUAD_INDICES = {2, 1, 0, 3, 2, 0};
+  auto destroy_geometry(Instance instance, Geometry geometry) -> void;
 
-  const Vec<VertexUnlit3DGeometry> CUBE_VERTICES = {
-      {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f, 0.0f}},  {{0.5f, -0.5f, 0.5f}, 0.0f, {1.0f, 0.0f}},
-      {{0.5f, 0.5f, 0.5f}, 0.0f, {1.0f, 1.0f}},    {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f, 1.0f}},
-      {{0.5f, -0.5f, -0.5f}, 0.0f, {0.0f, 0.0f}},  {{-0.5f, -0.5f, -0.5f}, 0.0f, {1.0f, 0.0f}},
-      {{-0.5f, 0.5f, -0.5f}, 0.0f, {1.0f, 1.0f}},  {{0.5f, 0.5f, -0.5f}, 0.0f, {0.0f, 1.0f}},
-      {{-0.5f, -0.5f, -0.5f}, 0.0f, {0.0f, 0.0f}}, {{-0.5f, -0.5f, 0.5f}, 0.0f, {1.0f, 0.0f}},
-      {{-0.5f, 0.5f, 0.5f}, 0.0f, {1.0f, 1.0f}},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {0.0f, 1.0f}},
-      {{0.5f, -0.5f, 0.5f}, 0.0f, {0.0f, 0.0f}},   {{0.5f, -0.5f, -0.5f}, 0.0f, {1.0f, 0.0f}},
-      {{0.5f, 0.5f, -0.5f}, 0.0f, {1.0f, 1.0f}},   {{0.5f, 0.5f, 0.5f}, 0.0f, {0.0f, 1.0f}},
-      {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f, 0.0f}},   {{0.5f, 0.5f, 0.5f}, 0.0f, {1.0f, 0.0f}},
-      {{0.5f, 0.5f, -0.5f}, 0.0f, {1.0f, 1.0f}},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {0.0f, 1.0f}},
-      {{-0.5f, -0.5f, -0.5f}, 0.0f, {0.0f, 0.0f}}, {{0.5f, -0.5f, -0.5f}, 0.0f, {1.0f, 0.0f}},
-      {{0.5f, -0.5f, 0.5f}, 0.0f, {1.0f, 1.0f}},   {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f, 1.0f}}};
+  auto update_resources(Instance instance) -> void;
 
-  const Vec<u32> CUBE_INDICES = {0,  1,  2,  2,  3,  0,  4,  5,  6,  6,  7,  4,  8,  9,  10, 10, 11, 8,
-                                 12, 13, 14, 14, 15, 12, 16, 17, 18, 18, 19, 16, 20, 21, 22, 22, 23, 20};
-
-  void generate_cylinder(f32 radius, f32 height, u32 sectorCount, Vec<VertexUnlit3DGeometry> &outVertices,
-                         Vec<u32> &outIndices)
+  auto create_instance(const InstanceCreateInfo &create_info) -> Result<Instance>
   {
-    outVertices.clear();
-    outIndices.clear();
+    const auto instance = new InstanceData();
 
-    f32 halfHeight = height / 2.0f;
-    f32 sectorStep = 2.0f * glm::pi<f32>() / sectorCount;
+    instance->device = AU_TRY(ghi::create_device({
+        .app_name = "IAVis",
+        .validation_enabled = create_info.debug_mode,
+        .surface_width = create_info.surface_width,
+        .surface_height = create_info.surface_height,
+        .surface_creation_callback = create_info.surface_creation_callback,
+        .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
+    }));
 
-    for (u32 i = 0; i <= sectorCount; ++i)
+    AU_TRY_DISCARD(ghi::utils::initialize(instance->device));
+
+    const auto result = reinterpret_cast<Instance>(instance);
+
+    AU_TRY_DISCARD(create_pipelines(result));
+    AU_TRY_DISCARD(create_default_geometries(result));
+    AU_TRY_DISCARD(create_default_textures_and_materials(result));
+
+    set_projection_matrix(result, glm::mat4(1.0f));
+    set_view_matrix(result, glm::mat4(1.0f));
+
+    return result;
+  }
+
+  auto destroy_instance(Instance instance) -> void
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    ghi::wait_idle(instance_data->device);
+
+    for (const auto &texture : instance_data->textures)
     {
-      f32 sectorAngle = i * sectorStep;
-      f32 x = radius * cos(sectorAngle);
-      f32 z = radius * sin(sectorAngle);
-      f32 u = (f32) i / sectorCount;
+      if (texture == reinterpret_cast<Texture>(ghi::utils::get_default_image()))
+        continue;
 
-      outVertices.push_back({{x, -halfHeight, z}, 0.0f, {u, 1.0f}});
-      outVertices.push_back({{x, halfHeight, z}, 0.0f, {u, 0.0f}});
+      const auto image = reinterpret_cast<ghi::Image>(texture);
+      ghi::destroy_images(instance_data->device, {image});
     }
 
-    for (u32 i = 0; i < sectorCount; ++i)
+    for (const auto &material : instance_data->materials)
+    {
+      // [IATODO]
+    }
+
+    for (const auto &geometry : instance_data->geometries)
+      destroy_geometry(instance, reinterpret_cast<Geometry>(geometry));
+
+    ghi::destroy_pipeline(instance_data->device, instance_data->main_pass_pipeline);
+
+    ghi::destroy_binding_layouts(instance_data->device,
+                                 {instance_data->global_ubo_layout, instance_data->per_frame_ubo_layout});
+    ghi::destroy_buffers(instance_data->device,
+                         {instance_data->global_ubo, instance_data->per_frame_ubo, instance_data->material_ssbo});
+
+    ghi::utils::shutdown(instance_data->device);
+
+    ghi::destroy_device(instance_data->device);
+
+    delete instance_data;
+  }
+
+  auto update_resources(Instance instance) -> void
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    if AU_UNLIKELY (instance_data->texture_update_count > 0)
+    {
+      Vec<ghi::DescriptorUpdate> updates;
+      for (u32 i = 0; i < instance_data->texture_update_count; ++i)
+      {
+        updates.push_back({
+            .table = instance_data->global_descriptor_table,
+            .binding = 1,
+            .array_element = instance_data->texture_update_start + i,
+
+            .image = reinterpret_cast<ghi::Image>(instance_data->textures[instance_data->texture_update_start + i]),
+            .sampler = ghi::utils::get_default_sampler(),
+        });
+      }
+
+      ghi::update_descriptor_tables(instance_data->device, updates);
+
+      instance_data->texture_update_count = 0;
+    }
+
+    if AU_UNLIKELY (instance_data->material_update_count > 0)
+    {
+      const auto ptr =
+          static_cast<MaterialData *>(ghi::map_buffer(instance_data->device, instance_data->material_ssbo));
+
+      memcpy(ptr + instance_data->material_update_start,
+             instance_data->materials.data() + instance_data->material_update_start,
+             instance_data->material_update_count * sizeof(MaterialData));
+
+      ghi::unmap_buffer(instance_data->device, instance_data->material_ssbo);
+
+      instance_data->material_update_count = 0;
+    }
+  }
+
+  auto update_instance(Instance instance) -> void
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    update_resources(instance);
+
+    MainPassPushConstantData pc{
+        .model_matrix = glm::mat4(1.0f),
+    };
+
+    const auto cmd = ghi::begin_frame(instance_data->device);
+
+    const auto ptr = ghi::map_frame_bound_buffer(instance_data->device, instance_data->per_frame_ubo);
+    memcpy(ptr, &instance_data->view_matrix, sizeof(instance_data->view_matrix));
+    ghi::unmap_buffer(instance_data->device, instance_data->per_frame_ubo);
+
+    u32 w, h;
+    ghi::get_swapchain_extent(instance_data->device, w, h);
+    ghi::cmd_set_viewport(cmd, 0, 0, w, h);
+    ghi::cmd_set_scissor(cmd, 0, 0, w, h);
+
+    ghi::cmd_begin_pipeline(cmd, instance_data->main_pass_pipeline);
+
+    ghi::cmd_bind_descriptor_table(cmd, 0, instance_data->main_pass_pipeline, instance_data->global_descriptor_table,
+                                   {});
+    ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, instance_data->main_pass_pipeline,
+                                               instance_data->per_frame_descriptor_table);
+
+    for (const auto &entity : instance_data->entities)
+    {
+      if (entity == nullptr)
+        continue;
+
+      pc.model_matrix = entity->transform_matrix;
+      pc.material_index = entity->material;
+      ghi::cmd_push_constants(cmd, instance_data->main_pass_pipeline, 0, sizeof(pc), &pc);
+
+      const auto &geom = *entity->geometry_data;
+      ghi::cmd_bind_vertex_buffers(cmd, 0, {geom.vertex_buffer}, {0});
+      ghi::cmd_bind_index_buffer(cmd, geom.index_buffer, 0, true);
+      ghi::cmd_draw_indexed(cmd, geom.index_count, 1, 0, 0, 0);
+    }
+
+    ghi::cmd_end_pipeline(cmd, instance_data->main_pass_pipeline);
+
+    ghi::end_frame(instance_data->device);
+  }
+
+  auto get_surface_size(Instance instance) -> Pair<u32, u32>
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    u32 w, h;
+    ghi::get_swapchain_extent(instance_data->device, w, h);
+
+    return Pair<u32, u32>{w, h};
+  }
+
+  auto set_surface_size(Instance instance, u32 width, u32 height) -> Result<void>
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    return ghi::resize_swapchain(instance_data->device, width, height);
+  }
+
+  auto set_background_color(Instance instance, const Color &color) -> void
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    ghi::set_clear_color(instance_data->device, color.r, color.g, color.b, 1.0f);
+  }
+
+  auto set_view_matrix(Instance instance, const glm::mat4 &view_matrix) -> void
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    instance_data->view_matrix = view_matrix;
+  }
+
+  auto set_projection_matrix(Instance instance, const glm::mat4 &projection_matrix) -> void
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    instance_data->projection_matrix = projection_matrix;
+
+    const auto ptr = ghi::map_buffer(instance_data->device, instance_data->global_ubo);
+    memcpy(ptr, &instance_data->projection_matrix, sizeof(instance_data->projection_matrix));
+    ghi::unmap_buffer(instance_data->device, instance_data->global_ubo);
+  }
+
+  auto create_geometry(Instance instance, Span<const GeometryVertex> vertices, Span<const u32> indices)
+      -> Result<Geometry>
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    const auto vertex_buffer =
+        AU_TRY(ghi::utils::create_device_local_buffer(instance_data->device, ghi::EBufferUsage::Vertex,
+                                                      vertices.size_bytes(), vertices.data(), vertices.size_bytes()));
+    const auto index_buffer = AU_TRY(ghi::utils::create_device_local_buffer(
+        instance_data->device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes()));
+
+    const auto result = new GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
+
+    instance_data->geometries.push_back(result);
+
+    return reinterpret_cast<Geometry>(result);
+  }
+
+  auto create_texture_from_file(Instance instance, const String &path) -> Result<Texture>
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    const auto image = AU_TRY(ghi::utils::create_image_from_file(instance_data->device, path.c_str()));
+    instance_data->textures.push_back(reinterpret_cast<Texture>(image));
+    if (!instance_data->texture_update_count)
+      instance_data->texture_update_start = instance_data->textures.size() - 1;
+    instance_data->texture_update_count++;
+    return reinterpret_cast<Texture>(instance_data->textures.size() - 1);
+  }
+
+  auto destroy_geometry(Instance instance, Geometry geometry) -> void
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    const auto geometry_data = reinterpret_cast<GeometryData *>(geometry);
+
+    ghi::destroy_buffers(instance_data->device, {geometry_data->vertex_buffer, geometry_data->index_buffer});
+
+    delete geometry_data;
+  }
+
+  auto get_quad_geometry(Instance instance) -> Geometry
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    return instance_data->quad_geometry;
+  }
+
+  auto get_cube_geometry(Instance instance) -> Geometry
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    return instance_data->cube_geometry;
+  }
+
+  auto get_sphere_geometry(Instance instance) -> Geometry
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    return instance_data->sphere_geometry;
+  }
+
+  auto get_cylinder_geometry(Instance instance) -> Geometry
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    return instance_data->cylinder_geometry;
+  }
+
+  auto create_texture(Instance instance, u32 width, u32 height, Span<const u8> data) -> Result<Texture>
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    const auto image = AU_TRY(ghi::utils::create_image_from_rgba(instance_data->device, width, height, data.data()));
+    instance_data->textures.push_back(reinterpret_cast<Texture>(image));
+    if (!instance_data->texture_update_count)
+      instance_data->texture_update_start = instance_data->textures.size() - 1;
+    instance_data->texture_update_count++;
+    return reinterpret_cast<Texture>(instance_data->textures.size() - 1);
+  }
+
+  auto create_material(Instance instance, Texture diffuse, const Color &color) -> Result<Material>
+  {
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+
+    auto result = MaterialData();
+
+    result.diffuse_texture = diffuse;
+    result.diffuse_color = color.pack_to_u32();
+
+    instance_data->materials.push_back(result);
+
+    if (!instance_data->material_update_count)
+      instance_data->material_update_start = instance_data->materials.size() - 1;
+    instance_data->material_update_count++;
+
+    return reinterpret_cast<Material>(instance_data->materials.size() - 1);
+  }
+
+  auto add_entity(Instance instance, Geometry geometry, Material material) -> Result<Entity>
+  {
+    AU_UNUSED(instance);
+
+    const auto result = new EntityData();
+
+    result->geometry_data = reinterpret_cast<GeometryData *>(geometry);
+    result->material = material;
+
+    reinterpret_cast<InstanceData *>(instance)->entities.push_back(result);
+
+    return reinterpret_cast<Entity>(result);
+  }
+
+  auto remove_entity(Instance instance, Entity entity) -> void
+  {
+    AU_UNUSED(instance);
+    const auto entity_data = reinterpret_cast<EntityData *>(entity);
+    for (auto &e : reinterpret_cast<InstanceData *>(instance)->entities) // [IATODO]
+    {
+      if (e == entity_data)
+      {
+        e = nullptr;
+        break;
+      }
+    }
+    delete entity_data;
+  }
+
+  auto set_entity_transform(Instance instance, Entity entity, const glm::mat4 &transform_matrix) -> void
+  {
+    AU_UNUSED(instance);
+    const auto entity_data = reinterpret_cast<EntityData *>(entity);
+    entity_data->transform_matrix = transform_matrix;
+  }
+} // namespace iavis
+
+namespace iavis
+{
+  const Vec<GeometryVertex> QUAD_VERTICES = {
+      {{-1.0f, -1.0f}, 0.0f, {0.0f}, 0.0f},
+      {{1.0f, -1.0f}, 1.0f, {0.0f}, 0.0f},
+      {{1.0f, 1.0f}, 1.0f, {0.0f}, 1.0f},
+      {{-1.0f, 1.0f}, 0.0f, {0.0f}, 1.0f},
+  };
+
+  const Vec<u32> QUAD_INDICES = {0, 1, 2, 0, 2, 3};
+
+  const Vec<GeometryVertex> CUBE_VERTICES = {
+      {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f}, 0.0f},  {{0.5f, -0.5f, 0.5f}, 1.0f, {0.0f}, 0.0f},
+      {{0.5f, 0.5f, 0.5f}, 1.0f, {0.0f}, 1.0f},    {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f}, 1.0f},
+      {{0.5f, -0.5f, -0.5f}, 0.0f, {0.0f}, 0.0f},  {{-0.5f, -0.5f, -0.5f}, 1.0f, {0.0f}, 0.0f},
+      {{-0.5f, 0.5f, -0.5f}, 1.0f, {0.0f}, 1.0f},  {{0.5f, 0.5f, -0.5f}, 0.0f, {0.0f}, 1.0f},
+      {{-0.5f, -0.5f, -0.5f}, 0.0f, {0.0f}, 0.0f}, {{-0.5f, -0.5f, 0.5f}, 1.0f, {0.0f}, 0.0f},
+      {{-0.5f, 0.5f, 0.5f}, 1.0f, {0.0f}, 1.0f},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {0.0f}, 1.0f},
+      {{0.5f, -0.5f, 0.5f}, 0.0f, {0.0f}, 0.0f},   {{0.5f, -0.5f, -0.5f}, 1.0f, {0.0f}, 0.0f},
+      {{0.5f, 0.5f, -0.5f}, 1.0f, {0.0f}, 1.0f},   {{0.5f, 0.5f, 0.5f}, 0.0f, {0.0f}, 1.0f},
+      {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f}, 0.0f},   {{0.5f, 0.5f, 0.5f}, 1.0f, {0.0f}, 0.0f},
+      {{0.5f, 0.5f, -0.5f}, 1.0f, {0.0f}, 1.0f},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {0.0f}, 1.0f},
+      {{-0.5f, -0.5f, -0.5f}, 0.0f, {0.0f}, 0.0f}, {{0.5f, -0.5f, -0.5f}, 1.0f, {0.0f}, 0.0f},
+      {{0.5f, -0.5f, 0.5f}, 1.0f, {0.0f}, 1.0f},   {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f}, 1.0f}};
+
+  const Vec<u32> CUBE_INDICES = {0,  2,  1,  2,  0,  3,  4,  6,  5,  6,  4,  7,  8,  10, 9,  10, 8,  11,
+                                 12, 14, 13, 14, 12, 15, 16, 18, 17, 18, 16, 19, 20, 22, 21, 22, 20, 23};
+
+  void generate_cylinder(f32 radius, f32 height, u32 sector_count, Vec<GeometryVertex> &out_vertices,
+                         Vec<u32> &out_indices)
+  {
+    out_vertices.clear();
+    out_indices.clear();
+
+    const f32 half_height = height / 2.0f;
+    const f32 sector_step = 2.0f * glm::pi<f32>() / sector_count;
+
+    for (u32 i = 0; i <= sector_count; ++i)
+    {
+      const f32 sector_angle = i * sector_step;
+      const f32 x = radius * cos(sector_angle);
+      const f32 z = radius * sin(sector_angle);
+      const f32 u = static_cast<f32>(i) / sector_count;
+
+      out_vertices.push_back({{x, -half_height, z}, u, {0.0f}, 1.0f});
+      out_vertices.push_back({{x, half_height, z}, u, {0.0f}, 0.0f});
+    }
+
+    for (u32 i = 0; i < sector_count; ++i)
     {
       u32 k1 = i * 2;
       u32 k2 = k1 + 1;
       u32 k3 = k1 + 2;
       u32 k4 = k1 + 3;
 
-      outIndices.push_back(k1);
-      outIndices.push_back(k2);
-      outIndices.push_back(k3);
-      outIndices.push_back(k3);
-      outIndices.push_back(k2);
-      outIndices.push_back(k4);
+      out_indices.push_back(k1);
+      out_indices.push_back(k3);
+      out_indices.push_back(k2);
+      out_indices.push_back(k3);
+      out_indices.push_back(k4);
+      out_indices.push_back(k2);
     }
   }
 
-  void generate_sphere(f32 radius, u32 sectorCount, u32 stackCount, Vec<VertexUnlit3DGeometry> &outVertices,
-                       Vec<u32> &outIndices)
+  void generate_sphere(f32 radius, u32 sector_count, u32 stack_count, Vec<GeometryVertex> &out_vertices,
+                       Vec<u32> &out_indices)
   {
-    outVertices.clear();
-    outIndices.clear();
+    out_vertices.clear();
+    out_indices.clear();
 
-    f32 x, y, z, xy;
-    f32 sectorStep = 2.0f * glm::pi<f32>() / sectorCount;
-    f32 stackStep = glm::pi<f32>() / stackCount;
-    f32 sectorAngle, stackAngle;
+    const f32 sector_step = 2.0f * glm::pi<f32>() / sector_count;
+    const f32 stack_step = glm::pi<f32>() / stack_count;
 
-    for (u32 i = 0; i <= stackCount; ++i)
+    for (u32 i = 0; i <= stack_count; ++i)
     {
-      stackAngle = glm::pi<f32>() / 2.0f - i * stackStep;
-      xy = radius * cos(stackAngle);
-      y = radius * sin(stackAngle);
+      const f32 stack_angle = glm::pi<f32>() / 2.0f - i * stack_step;
+      const f32 xy = radius * cos(stack_angle);
+      const f32 y = radius * sin(stack_angle);
 
-      for (u32 j = 0; j <= sectorCount; ++j)
+      for (u32 j = 0; j <= sector_count; ++j)
       {
-        sectorAngle = j * sectorStep;
-
-        x = xy * cos(sectorAngle);
-        z = xy * sin(sectorAngle);
-
-        f32 u = (f32) j / sectorCount;
-        f32 v = (f32) i / stackCount;
-
-        outVertices.push_back({{x, y, z}, 0.0f, {u, 1.0 - v}});
+        const f32 sector_angle = j * sector_step;
+        const f32 x = xy * cos(sector_angle);
+        const f32 z = xy * sin(sector_angle);
+        const f32 u = static_cast<f32>(j) / sector_count;
+        const f32 v = static_cast<f32>(i) / stack_count;
+        out_vertices.push_back({{x, y, z}, u, {0.0f}, 1.0f - v});
       }
     }
 
-    u32 k1, k2;
-    for (u32 i = 0; i < stackCount; ++i)
+    for (u32 i = 0; i < stack_count; ++i)
     {
-      k1 = i * (sectorCount + 1);
-      k2 = k1 + sectorCount + 1;
+      u32 k1 = i * (sector_count + 1);
+      u32 k2 = k1 + sector_count + 1;
 
-      for (u32 j = 0; j < sectorCount; ++j, ++k1, ++k2)
+      for (u32 j = 0; j < sector_count; ++j, ++k1, ++k2)
       {
         if (i != 0)
         {
-          outIndices.push_back(k1);
-          outIndices.push_back(k2);
-          outIndices.push_back(k1 + 1);
+          out_indices.push_back(k1);
+          out_indices.push_back(k2);
+          out_indices.push_back(k1 + 1);
         }
-        if (i != (stackCount - 1))
+        if (i != (stack_count - 1))
         {
-          outIndices.push_back(k1 + 1);
-          outIndices.push_back(k2);
-          outIndices.push_back(k2 + 1);
+          out_indices.push_back(k1 + 1);
+          out_indices.push_back(k2);
+          out_indices.push_back(k2 + 1);
         }
       }
     }
   }
-} // namespace iavis
 
-namespace iavis
-{
-  Context g_context{};
-
-  GeomId g_quad_geometry_id{INVALID_ID};
-  GeomId g_cube_geometry_id{INVALID_ID};
-  GeomId g_sphere_geometry_id{INVALID_ID};
-  GeomId g_cylinder_geometry_id{INVALID_ID};
-
-  auto InternalCamera::operator=(const Camera &camera) noexcept -> void
+  auto create_default_geometries(Instance instance) -> Result<void>
   {
-    projection_matrix =
-        camera.projection == EProjection::PERSPECTIVE
-            ? glm::perspective(glm::radians(camera.fov),
-                               static_cast<f32>(g_context.surface_width) / static_cast<f32>(g_context.surface_height),
-                               camera.near_plane, camera.far_plane)
-            : glm::ortho(0.0f, static_cast<f32>(g_context.surface_width), 0.0f,
-                         -static_cast<f32>(g_context.surface_height), camera.near_plane, camera.far_plane);
-    projection_matrix[1][1] *= -1.0f;
-    view_matrix = glm::lookAtLH(camera.position, camera.position + camera.forward, camera.up);
-  }
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
-  auto initialize_pipelines() -> Result<void>;
-
-  auto initialize(const InitInfo &init_info) -> Result<void>
-  {
-    g_context.device = AU_TRY(ghi::create_device(init_info));
-
-    AU_TRY_DISCARD(ghi::utils::initialize(g_context.device));
-
-    ghi::get_swapchain_extent(g_context.device, g_context.surface_width, g_context.surface_height);
-
-    AU_TRY_DISCARD(initialize_pipelines());
-
-    g_context.ub_unlit_global.projection_matrix = g_context.camera.projection_matrix;
-    g_context.ub_unlit_global.projection_matrix[1][1] *= -1.0f;
+    instance_data->quad_geometry = AU_TRY(create_geometry(instance, QUAD_VERTICES, QUAD_INDICES));
+    instance_data->cube_geometry = AU_TRY(create_geometry(instance, CUBE_VERTICES, CUBE_INDICES));
     {
-      const auto ptr = ghi::map_buffer(g_context.device, g_context.ubo_unlit_global);
-      memcpy(ptr, &g_context.ub_unlit_global, sizeof(g_context.ub_unlit_global));
-      ghi::unmap_buffer(g_context.device, g_context.ubo_unlit_global);
-    }
-
-    AU_TRY_DISCARD(ghi::create_samplers(g_context.device,
-                                        {
-                                            {
-                                                .linear_filter = true,
-                                                .repeat_uv = true,
-                                            },
-                                            {
-                                                .linear_filter = true,
-                                                .repeat_uv = false,
-                                            },
-                                        },
-                                        {&g_context.sampler_repeat, &g_context.sampler_clamp}));
-
-    ghi::DescriptorUpdate unlit_material_descriptor_updates = {
-        .table = g_context.texture_data_descriptor_table,
-        .binding = 0,
-        .array_element = 0,
-
-        .image = ghi::utils::get_default_image(),
-        .sampler = g_context.sampler_repeat,
-    };
-    ghi::update_descriptor_tables(g_context.device, {unlit_material_descriptor_updates});
-
-    g_quad_geometry_id = AU_TRY(create_geometry_unlit_2d(QUAD_VERTICES, QUAD_INDICES));
-    g_cube_geometry_id = AU_TRY(create_geometry_unlit_3d(CUBE_VERTICES, CUBE_INDICES));
-    {
-      Vec<VertexUnlit3DGeometry> vertices;
+      Vec<GeometryVertex> vertices;
       Vec<u32> indices;
       generate_sphere(1.0f, 16, 16, vertices, indices);
-      g_sphere_geometry_id = AU_TRY(create_geometry_unlit_3d(vertices, indices));
+      instance_data->sphere_geometry = AU_TRY(create_geometry(instance, vertices, indices));
     }
     {
-      Vec<VertexUnlit3DGeometry> vertices;
+      Vec<GeometryVertex> vertices;
       Vec<u32> indices;
       generate_cylinder(1.0f, 1.0f, 16, vertices, indices);
-      g_cylinder_geometry_id = AU_TRY(create_geometry_unlit_3d(vertices, indices));
+      instance_data->cylinder_geometry = AU_TRY(create_geometry(instance, vertices, indices));
     }
-
-    g_context.materials.push_back(Material{0});
 
     return {};
   }
 
-  auto shutdown() -> void
+  auto create_default_textures_and_materials(Instance instance) -> Result<void>
   {
-    ghi::wait_idle(g_context.device);
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
-    ghi::destroy_buffers(g_context.device, {g_context.material_storage_buffer});
+    instance_data->textures.push_back(reinterpret_cast<Texture>(ghi::utils::get_default_image()));
+    instance_data->texture_update_start = 0;
+    instance_data->texture_update_count = 1;
 
-    ghi::destroy_images(g_context.device, g_context.textures);
-
-    for (usize i = 0; i < g_context.geometries.size(); i++)
-      destroy_geometry(i);
-
-    ghi::destroy_buffers(g_context.device, {g_context.ubo_unlit_global, g_context.ubo_unlit_per_frame});
-
-    ghi::destroy_samplers(g_context.device, {g_context.sampler_clamp, g_context.sampler_repeat});
-
-    ghi::destroy_pipeline(g_context.device, g_context.unlit_2d_pipeline);
-    ghi::destroy_pipeline(g_context.device, g_context.unlit_3d_pipeline);
-
-    ghi::destroy_binding_layouts(g_context.device, {g_context.unlit_pipeline_global_data_binding_layout,
-                                                    g_context.unlit_pipeline_per_frame_data_binding_layout,
-                                                    g_context.texture_data_binding_layout});
-
-    ghi::utils::shutdown(g_context.device);
-
-    ghi::destroy_device(g_context.device);
-  }
-
-  auto resize(u32 width, u32 height) -> Result<void>
-  {
-    AU_TRY_DISCARD(ghi::resize_swapchain(g_context.device, width, height));
-    g_context.surface_width = width;
-    g_context.surface_height = height;
-    return {};
-  }
-
-  auto get_surface_width() -> u32
-  {
-    return g_context.surface_width;
-  }
-
-  auto get_surface_height() -> u32
-  {
-    return g_context.surface_height;
-  }
-
-  auto set_camera(const Camera &camera) -> void
-  {
-    g_context.camera = camera;
-    g_context.ub_unlit_global.projection_matrix = g_context.camera.projection_matrix;
-    const auto ptr = ghi::map_buffer(g_context.device, g_context.ubo_unlit_global);
-    memcpy(ptr, &g_context.ub_unlit_global, sizeof(g_context.ub_unlit_global));
-    ghi::unmap_buffer(g_context.device, g_context.ubo_unlit_global);
-  }
-
-  auto set_clear_color(f32 r, f32 g, f32 b) -> void
-  {
-    ghi::set_clear_color(g_context.device, r, g, b, 1.0f);
-  }
-
-  auto get_quad_geometry() -> GeomId
-  {
-    return g_quad_geometry_id;
-  }
-
-  auto get_cube_geometry() -> GeomId
-  {
-    return g_cube_geometry_id;
-  }
-
-  auto get_sphere_geometry() -> GeomId
-  {
-    return g_sphere_geometry_id;
-  }
-
-  auto get_cylinder_geometry() -> GeomId
-  {
-    return g_cylinder_geometry_id;
-  }
-
-  auto add_drawable(GeomId geometry, MatId material, glm::vec3 position, glm::quat rotation, glm::vec3 scale,
-                    glm::vec2 tex_coords) -> DrawableId
-  {
-    if (geometry >= g_context.geometries.size())
-      return INVALID_ID;
-    if (material >= g_context.materials.size())
-      return INVALID_ID;
-    const auto geom = g_context.geometries[geometry];
-    auto &drawables = geom.is_3d ? g_context.unlit_3d_drawables[material] : g_context.unlit_2d_drawables[material];
-    const auto drawable = new Drawable{
-        .active = true,
-        .geometry = geom,
-        .tex_coords = tex_coords,
-        .position = position,
-        .rotation = rotation,
-        .scale = scale,
-        .is_transform_dirty = true,
-    };
-    drawables.push_back(drawable);
-    return reinterpret_cast<DrawableId>(drawable);
-  }
-
-  auto set_drawable_position(DrawableId id, glm::vec3 position) -> void
-  {
-    const auto drawable = reinterpret_cast<Drawable *>(id);
-    drawable->position = position;
-    drawable->is_transform_dirty = true;
-  }
-
-  auto set_drawable_rotation(DrawableId id, glm::quat rotation) -> void
-  {
-    const auto drawable = reinterpret_cast<Drawable *>(id);
-    drawable->rotation = rotation;
-    drawable->is_transform_dirty = true;
-  }
-
-  auto set_drawable_scale(DrawableId id, glm::vec3 scale) -> void
-  {
-    const auto drawable = reinterpret_cast<Drawable *>(id);
-    drawable->scale = scale;
-    drawable->is_transform_dirty = true;
-  }
-
-  auto set_drawable_tex_coords(DrawableId id, glm::vec2 tex_coords) -> void
-  {
-    const auto drawable = reinterpret_cast<Drawable *>(id);
-    drawable->tex_coords = tex_coords;
-  }
-
-  auto render() -> void
-  {
-    {
-      g_context.ub_unlit_per_frame.view_matrix = g_context.camera.view_matrix;
-      const auto ptr = ghi::map_frame_bound_buffer(g_context.device, g_context.ubo_unlit_per_frame);
-      memcpy(ptr, &g_context.ub_unlit_per_frame, sizeof(g_context.ub_unlit_per_frame));
-      ghi::unmap_buffer(g_context.device, g_context.ubo_unlit_per_frame);
-    }
-
-    const auto cmd = ghi::begin_frame(g_context.device);
-
-    ghi::cmd_set_viewport(cmd, 0, 0, g_context.surface_width, g_context.surface_height);
-    ghi::cmd_set_scissor(cmd, 0, 0, g_context.surface_width, g_context.surface_height);
-
-    ghi::cmd_bind_pipeline(cmd, g_context.unlit_2d_pipeline);
-    ghi::cmd_bind_descriptor_table(cmd, 0, g_context.unlit_2d_pipeline,
-                                   g_context.unlit_pipeline_global_data_descriptor_table, {});
-    ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, g_context.unlit_2d_pipeline,
-                                               g_context.unlit_pipeline_per_frame_binding_descriptor_table);
-    ghi::cmd_bind_descriptor_table(cmd, 2, g_context.unlit_2d_pipeline, g_context.texture_data_descriptor_table, {});
-    for (const auto [matId, drawables] : g_context.unlit_2d_drawables)
-    {
-      for (auto &drawable : drawables)
-      {
-        drawable->update_transform();
-
-        const PC_Unlit_Per_Draw pc{
-            .model_matrix = drawable->transform,
-            .tex_coords = drawable->tex_coords,
-            .material_index = (u32)matId,
-        };
-        ghi::cmd_push_constants(cmd, g_context.unlit_2d_pipeline, 0, sizeof(pc), &pc);
-
-        ghi::cmd_bind_vertex_buffers(cmd, 0, {drawable->geometry.vertex_buffer}, {0});
-        ghi::cmd_bind_index_buffer(cmd, drawable->geometry.index_buffer, 0, true);
-        ghi::cmd_draw_indexed(cmd, drawable->geometry.index_count, 1, 0, 0, 0);
-      }
-    }
-
-    ghi::cmd_bind_pipeline(cmd, g_context.unlit_3d_pipeline);
-    ghi::cmd_bind_descriptor_table(cmd, 0, g_context.unlit_3d_pipeline,
-                                   g_context.unlit_pipeline_global_data_descriptor_table, {});
-    ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, g_context.unlit_3d_pipeline,
-                                               g_context.unlit_pipeline_per_frame_binding_descriptor_table);
-    ghi::cmd_bind_descriptor_table(cmd, 2, g_context.unlit_3d_pipeline, g_context.texture_data_descriptor_table, {});
-    for (const auto [matId, drawables] : g_context.unlit_3d_drawables)
-    {
-      for (auto &drawable : drawables)
-      {
-        drawable->update_transform();
-
-        const PC_Unlit_Per_Draw pc{
-            .model_matrix = drawable->transform,
-            .tex_coords = drawable->tex_coords,
-            .material_index = (u32)matId,
-        };
-        ghi::cmd_push_constants(cmd, g_context.unlit_3d_pipeline, 0, sizeof(pc), &pc);
-
-        ghi::cmd_bind_vertex_buffers(cmd, 0, {drawable->geometry.vertex_buffer}, {0});
-        ghi::cmd_bind_index_buffer(cmd, drawable->geometry.index_buffer, 0, true);
-        ghi::cmd_draw_indexed(cmd, drawable->geometry.index_count, 1, 0, 0, 0);
-      }
-    }
-
-    ghi::end_frame(g_context.device);
-  }
-
-  auto create_geometry_unlit_2d(Span<const VertexUnlit2DGeometry> vertices, Span<const u32> indices) -> Result<GeomId>
-  {
-    GeomId id = g_context.geometries.size();
-    g_context.geometries.push_back({
-        .is_3d = false,
-        .is_lit = false,
-        .vertex_buffer = AU_TRY(ghi::utils::create_device_local_buffer(g_context.device, ghi::EBufferUsage::Vertex,
-                                                                       vertices.size_bytes(), vertices.data(),
-                                                                       vertices.size_bytes())),
-        .index_buffer = AU_TRY(ghi::utils::create_device_local_buffer(
-            g_context.device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes())),
-        .index_count = static_cast<u32>(indices.size()),
-    });
-    return id;
-  }
-
-  auto create_geometry_unlit_3d(Span<const VertexUnlit3DGeometry> vertices, Span<const u32> indices) -> Result<GeomId>
-  {
-    GeomId id = g_context.geometries.size();
-    g_context.geometries.push_back({
-        .is_3d = true,
-        .is_lit = false,
-        .vertex_buffer = AU_TRY(ghi::utils::create_device_local_buffer(g_context.device, ghi::EBufferUsage::Vertex,
-                                                                       vertices.size_bytes(), vertices.data(),
-                                                                       vertices.size_bytes())),
-        .index_buffer = AU_TRY(ghi::utils::create_device_local_buffer(
-            g_context.device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes())),
-        .index_count = static_cast<u32>(indices.size()),
-    });
-    return id;
-  }
-
-  auto destroy_geometry(GeomId id) -> void
-  {
-    if (id >= g_context.geometries.size())
-      return;
-    auto &geometry = g_context.geometries[id];
-    if (!geometry.index_count)
-      return;
-    ghi::destroy_buffers(g_context.device, {geometry.vertex_buffer, geometry.index_buffer});
-    geometry.index_count = 0;
-  }
-
-  auto create_texture(const u8 *rgba_data, u32 width, u32 height, bool generate_mipmaps) -> Result<TexId>
-  {
-    const auto img = AU_TRY(ghi::utils::create_image_from_rgba(g_context.device, width, height, rgba_data));
-    g_context.textures.push_back(img);
-    return g_context.textures.size() - 1;
-  }
-
-  auto create_texture_from_file(const char *filename, bool generate_mipmaps) -> Result<TexId>
-  {
-    const auto img = AU_TRY(ghi::utils::create_image_from_file(g_context.device, filename));
-    g_context.textures.push_back(img);
-    return g_context.textures.size() - 1;
-  }
-
-  auto destroy_texture(TexId id) -> void
-  {
-    if (id >= g_context.textures.size())
-      return;
-    ghi::destroy_images(g_context.device, {g_context.textures[id]});
-    g_context.textures[id] = {};
-  }
-
-  auto create_material(TexId albedo_tex, TexId normal_tex, TexId height_tex, TexId roughness_tex, TexId ao_tex)
-      -> Result<MatId>
-  {
-    g_context.materials.push_back(Material{
-        .albedo_index = (u32)albedo_tex,
-        .normal_index = (u32)normal_tex,
-        .height_index = (u32)height_tex,
-        .roughness_index = (u32)roughness_tex,
-        .ao_index = (u32)ao_tex,
-    });
-    return g_context.materials.size() - 1;
-  }
-
-  auto destroy_material(MatId id) -> void
-  {
-    if (id >= g_context.materials.size())
-      return;
-    g_context.materials[id] = {};
-  }
-
-  auto flush_new_resources() -> Result<void>
-  {
-    Vec<ghi::DescriptorUpdate> updates;
-
-    for (u32 i = 0; i < g_context.textures.size(); i++)
-      updates.push_back({
-          .table = g_context.texture_data_descriptor_table,
-          .binding = 0,
-          .array_element = i,
-
-          .image = g_context.textures[i],
-          .sampler = g_context.sampler_repeat,
-      });
-
-    ghi::update_descriptor_tables(g_context.device, updates);
-
-    {
-      const auto ptr = ghi::map_buffer(g_context.device, g_context.material_storage_buffer);
-      memcpy(ptr, g_context.materials.data(), sizeof(g_context.materials[0]) * g_context.materials.size());
-      ghi::unmap_buffer(g_context.device, g_context.material_storage_buffer);
-    }
+    instance_data->materials.push_back(MaterialData());
+    instance_data->material_update_start = 0;
+    instance_data->material_update_count = 1;
 
     return {};
   }
@@ -531,41 +500,15 @@ namespace iavis
 
 namespace iavis
 {
-  // [IATODO]: Precompile these
-  const auto UNLIT_2D_VERTEX_SHADER_SRC = R"(
-#version 460
-layout(location = 0) in vec2 inPosition;
-layout(location = 1) in vec2 inTexCoord;
+  static constexpr const char *MAIN_PASS_VERTEX_SHADER = R"(
+#version 450
 
-layout(location = 0) out vec2 vUV;
+layout(location = 0) in vec4 in_position_u;
+layout(location = 1) in vec4 in_normal_v;
 
-layout(set = 0, binding = 0) uniform GlobalDataUBO_T {
-    mat4 projection;
-} global_data;
-
-layout(set = 1, binding = 0) uniform PerFrameUBO_T {
-    mat4 view;
-} per_frame_data;
-
-layout(push_constant, std430) uniform PushConstants {
-    mat4 model_matrix;
-    vec2 tex_coord_offset;
-    uint material_index;
-} pc;
-
-void main()
-{
-    gl_Position = global_data.projection * per_frame_data.view * pc.model_matrix * vec4(inPosition, 0.0, 1.0);
-    vUV = inTexCoord;
-}
-)";
-
-  const auto UNLIT_3D_VERTEX_SHADER_SRC = R"(
-#version 460
-layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec2 inTexCoord;
-
-layout(location = 0) out vec2 vUV;
+layout(location = 0) out vec3 out_frag_pos;
+layout(location = 1) out vec3 out_normal;
+layout(location = 2) out vec2 out_uv;
 
 layout(set = 0, binding = 0) uniform GlobalDataUBO_T {
     mat4 projection;
@@ -577,224 +520,210 @@ layout(set = 1, binding = 0) uniform PerFrameUBO_T {
 
 layout(push_constant, std430) uniform PushConstants {
     mat4 model_matrix;
-    vec2 tex_coord_offset;
+    vec3 view_position;
     uint material_index;
 } pc;
 
-void main()
-{
-    gl_Position = global_data.projection * per_frame_data.view * pc.model_matrix * vec4(inPosition, 1.0);
-    vUV = inTexCoord;
+void main() {
+   vec4 world_pos = pc.model_matrix * vec4(in_position_u.xyz, 1.0);
+   out_frag_pos = world_pos.xyz;
+   out_normal = mat3(transpose(inverse(pc.model_matrix))) * in_normal_v.xyz;
+   out_uv = vec2(in_position_u.w, in_normal_v.w);
+   gl_Position = global_data.projection * per_frame_data.view * world_pos;
 }
 )";
 
-  const auto UNLIT_FRAGMENT_SHADER_SRC = R"(
-#version 460
+  static constexpr const char *MAIN_PASS_FRAGMENT_SHADER = R"(
+#version 450
+#extension GL_EXT_nonuniform_qualifier : enable
 
-#extension GL_EXT_nonuniform_qualifier : require
+layout(location = 0) in vec3 in_frag_pos;
+layout(location = 1) in vec3 in_normal;
+layout(location = 2) in vec2 in_uv;
 
-layout(location = 0) in vec2 vUV;
-
-layout(location = 0) out vec4 outColor;
-
-layout(set = 2, binding = 0) uniform sampler2D global_textures[];
+layout(location = 0) out vec4 out_color;
 
 struct Material {
-    uint albedo_index;
-    uint normal_index;
-    uint height_index;
-    uint roughness_index;
-    uint ao_index;
-    uint pad0, pad1, pad2;
+    uint diffuse_index;
+    uint specular_index;
+    uint ambient_color;
+    uint diffuse_color;
+    uint specular_color;
+    float shininess;
 };
 
-layout(std430, set = 0, binding = 1) readonly buffer MaterialStorageBuffer {
+//layout(set = 2, binding = 0) uniform LightUBO {
+//    vec3 position;
+//    float _pad0;
+//    vec3 ambient;
+//    float _pad1;
+//    vec3 diffuse;
+//    float _pad2;
+//    vec3 specular;
+//    float _pad3;
+//} light;
+
+layout(set = 0, binding = 1) uniform sampler2D global_textures[];
+
+layout(set = 0, binding = 2) readonly buffer MaterialStorageBuffer {
     Material materials[];
 };
 
 layout(push_constant, std430) uniform PushConstants {
     mat4 model_matrix;
-    vec2 tex_coord_offset;
+    vec3 view_position;
     uint material_index;
 } pc;
 
-void main()
-{
-    Material mat = materials[pc.material_index];
+vec3 unpack_color(uint packed) {
+    return vec3(
+        float((packed >> 16) & 0xFF) / 255.0,
+        float((packed >> 8) & 0xFF) / 255.0,
+        float(packed & 0xFF) / 255.0
+    );
+}
 
-    uint albedo_idx = mat.albedo_index;
-    vec4 albedoColor = texture(global_textures[nonuniformEXT(albedo_idx)], vUV + pc.tex_coord_offset);
-
-    outColor = albedoColor;
+void main() {
+    out_color = texture(global_textures[materials[pc.material_index].diffuse_index], in_uv);
 }
 )";
 
-  auto initialize_pipelines() -> Result<void>
+  auto create_pipelines(Instance instance) -> Result<void>
   {
-    AU_TRY_DISCARD(ghi::create_buffers(g_context.device,
-                                       {
-                                           {
-                                               .size_bytes = sizeof(UBO_Unlit_Global),
-                                               .usage = ghi::EBufferUsage::StaticUniform,
-                                               .cpu_visible = true,
-                                           },
-                                           {
-                                               .size_bytes = sizeof(UBO_Unlit_Per_Frame),
-                                               .usage = ghi::EBufferUsage::FrameBoundUniform,
-                                               .cpu_visible = true,
-                                           },
-                                       },
-                                       {&g_context.ubo_unlit_global, &g_context.ubo_unlit_per_frame}));
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
-    AU_TRY_DISCARD(ghi::create_buffers(g_context.device,
-                                       {{
-                                           .size_bytes = sizeof(Material) * 100,
-                                           .usage = ghi::EBufferUsage::StaticStorage,
-                                           .cpu_visible = true,
-                                       }},
-                                       {&g_context.material_storage_buffer}));
-
-    const auto unlit_2d_vertex_shader = AU_TRY(
-        ghi::utils::create_shader_from_glsl(g_context.device, UNLIT_2D_VERTEX_SHADER_SRC, ghi::EShaderStage::Vertex));
-    const auto unlit_3d_vertex_shader = AU_TRY(
-        ghi::utils::create_shader_from_glsl(g_context.device, UNLIT_3D_VERTEX_SHADER_SRC, ghi::EShaderStage::Vertex));
-    const auto unlit_fragment_shader = AU_TRY(
-        ghi::utils::create_shader_from_glsl(g_context.device, UNLIT_FRAGMENT_SHADER_SRC, ghi::EShaderStage::Fragment));
-
-    auto color_format = ghi::get_swapchain_format(g_context.device);
-
-    AU_TRY_DISCARD(ghi::create_binding_layouts(g_context.device,
-                                               {
-                                                   {
-                                                       {
-                                                           .binding = 0,
-                                                           .count = 1,
-                                                           .visibility = ghi::EShaderStage::Vertex,
-                                                           .type = ghi::EDescriptorType::UniformBuffer,
-                                                       },
-                                                       {
-                                                           .binding = 1,
-                                                           .count = 1,
-                                                           .visibility = ghi::EShaderStage::Fragment,
-                                                           .type = ghi::EDescriptorType::StorageBuffer,
-                                                       },
-                                                   },
-                                                   {
-                                                       {
-                                                           .binding = 0,
-                                                           .count = 1,
-                                                           .visibility = ghi::EShaderStage::Vertex,
-                                                           .type = ghi::EDescriptorType::UniformBuffer,
-                                                       },
-                                                   },
-                                                   {
-                                                       {
-                                                           .binding = 0,
-                                                           .count = 100,
-                                                           .visibility = ghi::EShaderStage::Fragment,
-                                                           .type = ghi::EDescriptorType::CombinedImageSampler,
-                                                       },
-                                                   },
-                                               },
-                                               {&g_context.unlit_pipeline_global_data_binding_layout,
-                                                &g_context.unlit_pipeline_per_frame_data_binding_layout,
-                                                &g_context.texture_data_binding_layout}));
-
-    ghi::GraphicsPipelineDesc unlit_pipeline_desc{
-        .vertex_shader = unlit_2d_vertex_shader,
-        .fragment_shader = unlit_fragment_shader,
-
-        .color_formats = &color_format,
-        .color_attachment_count = 1,
-        .depth_format = ghi::EFormat::D32Sfloat,
-        .cull_mode = ghi::ECullMode::None,
-
-        .binding_layouts =
-            {
-                g_context.unlit_pipeline_global_data_binding_layout,
-                g_context.unlit_pipeline_per_frame_data_binding_layout,
-                g_context.texture_data_binding_layout,
+    AU_TRY_DISCARD(ghi::create_buffers(
+        instance_data->device,
+        {
+            ghi::BufferDesc{
+                .size_bytes = sizeof(glm::mat4), // [IATODO]
+                .usage = ghi::EBufferUsage::StaticUniform,
+                .cpu_visible = true,
             },
-        .vertex_bindings =
-            {
-                ghi::VertexInputBinding{
-                    .binding = 0,
-                    .stride = sizeof(glm::vec4),
-                    .input_rate = ghi::EInputRate::Vertex,
-                },
+            ghi::BufferDesc{
+                .size_bytes = sizeof(glm::mat4), // [IATODO]
+                .usage = ghi::EBufferUsage::FrameBoundUniform,
+                .cpu_visible = true,
             },
-        .vertex_attributes =
-            {
-                {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32Float, .offset = 0},
-                {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32Float, .offset = sizeof(glm::vec2)},
+            ghi::BufferDesc{
+                .size_bytes = sizeof(MaterialData) * 1000, // [IATODO]
+                .usage = ghi::EBufferUsage::StaticStorage,
+                .cpu_visible = true,
             },
-        .push_constant_ranges =
-            {
+        },
+        {&instance_data->global_ubo, &instance_data->per_frame_ubo, &instance_data->material_ssbo}));
+
+    AU_TRY_DISCARD(
+        ghi::create_binding_layouts(instance_data->device,
+                                    {
+                                        {
+                                            ghi::BindingLayoutEntry{
+                                                .binding = 0,
+                                                .count = 1,
+                                                .visibility = ghi::EShaderStage::Vertex,
+                                                .type = ghi::EDescriptorType::UniformBuffer,
+                                            },
+                                            ghi::BindingLayoutEntry{
+                                                .binding = 1,
+                                                .count = 1000, // [IATODO]
+                                                .visibility = ghi::EShaderStage::Fragment,
+                                                .type = ghi::EDescriptorType::CombinedImageSampler,
+                                            },
+                                            ghi::BindingLayoutEntry{
+                                                .binding = 2,
+                                                .count = 1,
+                                                .visibility = ghi::EShaderStage::Fragment,
+                                                .type = ghi::EDescriptorType::StorageBuffer,
+                                            },
+                                        },
+                                        {
+                                            ghi::BindingLayoutEntry{
+                                                .binding = 0,
+                                                .count = 1,
+                                                .visibility = ghi::EShaderStage::Vertex,
+                                                .type = ghi::EDescriptorType::UniformBuffer,
+                                            },
+                                        },
+                                    },
+                                    {&instance_data->global_ubo_layout, &instance_data->per_frame_ubo_layout}));
+
+    AU_TRY_DISCARD(ghi::create_descriptor_tables(instance_data->device, false, instance_data->global_ubo_layout,
+                                                 {&instance_data->global_descriptor_table}));
+    AU_TRY_DISCARD(ghi::create_descriptor_tables(instance_data->device, true, instance_data->per_frame_ubo_layout,
+                                                 {&instance_data->per_frame_descriptor_table}));
+
+    const auto main_pass_vertex_shader = AU_TRY(
+        ghi::utils::create_shader_from_glsl(instance_data->device, MAIN_PASS_VERTEX_SHADER, ghi::EShaderStage::Vertex));
+    const auto main_pass_fragment_shader = AU_TRY(ghi::utils::create_shader_from_glsl(
+        instance_data->device, MAIN_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
+
+    instance_data->main_pass_pipeline = AU_TRY(ghi::create_graphics_pipeline(
+        instance_data->device,
+        {
+            .vertex_shader = main_pass_vertex_shader,
+            .fragment_shader = main_pass_fragment_shader,
+
+            .cull_mode = ghi::ECullMode::Back,
+
+            .binding_layouts = {instance_data->global_ubo_layout, instance_data->per_frame_ubo_layout},
+            .vertex_bindings =
                 {
-                    .offset = 0,
-                    .size = sizeof(PC_Unlit_Per_Draw),
-                    .stages = (ghi::EShaderStage) ((u32) ghi::EShaderStage::Vertex | (u32) ghi::EShaderStage::Fragment),
+                    {
+                        .binding = 0,
+                        .stride = sizeof(GeometryVertex),
+                        .input_rate = ghi::EInputRate::Vertex,
+                    },
                 },
-            },
-    };
-    g_context.unlit_2d_pipeline = AU_TRY(ghi::create_graphics_pipeline(g_context.device, unlit_pipeline_desc));
-    unlit_pipeline_desc.vertex_shader = unlit_3d_vertex_shader;
-    unlit_pipeline_desc.vertex_bindings = {
-        ghi::VertexInputBinding{
-            .binding = 0,
-            .stride = sizeof(glm::vec4) + sizeof(glm::vec2),
-            .input_rate = ghi::EInputRate::Vertex,
-        },
-    };
-    unlit_pipeline_desc.vertex_attributes = {
-        {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
-        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32Float, .offset = sizeof(glm::vec4)},
-    };
-    g_context.unlit_3d_pipeline = AU_TRY(ghi::create_graphics_pipeline(g_context.device, unlit_pipeline_desc));
+            .vertex_attributes =
+                {
+                    {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
+                    {.location = 1,
+                     .binding = 0,
+                     .format = ghi::EFormat::R32G32B32A32Float,
+                     .offset = sizeof(glm::vec4)},
+                },
+            .push_constant_ranges =
+                {
+                    {
+                        .offset = 0,
+                        .size = sizeof(MainPassPushConstantData),
+                        .stages = static_cast<ghi::EShaderStage>(static_cast<u32>(ghi::EShaderStage::Vertex) |
+                                                                 static_cast<u32>(ghi::EShaderStage::Fragment)),
+                    },
+                },
+        }));
 
-    ghi::destroy_shader(g_context.device, unlit_2d_vertex_shader);
-    ghi::destroy_shader(g_context.device, unlit_3d_vertex_shader);
-    ghi::destroy_shader(g_context.device, unlit_fragment_shader);
+    ghi::destroy_shaders(instance_data->device, {main_pass_vertex_shader, main_pass_fragment_shader});
 
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(g_context.device, false,
-                                                 g_context.unlit_pipeline_global_data_binding_layout,
-                                                 {&g_context.unlit_pipeline_global_data_descriptor_table}));
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(g_context.device, false, g_context.texture_data_binding_layout,
-                                                 {&g_context.texture_data_descriptor_table}));
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(g_context.device, true,
-                                                 g_context.unlit_pipeline_per_frame_data_binding_layout,
-                                                 {&g_context.unlit_pipeline_per_frame_binding_descriptor_table}));
+    ghi::update_descriptor_tables(instance_data->device, {
+                                                             {
+                                                                 .table = instance_data->global_descriptor_table,
+                                                                 .binding = 0,
+                                                                 .array_element = 0,
 
-    ghi::DescriptorUpdate unlit_pipeline_descriptor_updates[3] = {
-        {
-            .table = g_context.unlit_pipeline_global_data_descriptor_table,
-            .binding = 0,
-            .array_element = 0,
+                                                                 .buffer = instance_data->global_ubo,
+                                                                 .buffer_offset = 0,
+                                                                 .buffer_range = 0,
+                                                             },
+                                                             {
+                                                                 .table = instance_data->global_descriptor_table,
+                                                                 .binding = 2,
+                                                                 .array_element = 0,
 
-            .buffer = g_context.ubo_unlit_global,
-            .buffer_offset = 0,
-            .buffer_range = 0,
-        },
-        {
-            .table = g_context.unlit_pipeline_global_data_descriptor_table,
-            .binding = 1,
-            .array_element = 0,
+                                                                 .buffer = instance_data->material_ssbo,
+                                                                 .buffer_offset = 0,
+                                                                 .buffer_range = 0,
+                                                             },
+                                                             {
+                                                                 .table = instance_data->per_frame_descriptor_table,
+                                                                 .binding = 0,
+                                                                 .array_element = 0,
 
-            .buffer = g_context.material_storage_buffer,
-            .buffer_offset = 0,
-            .buffer_range = 0,
-        },
-        {
-            .table = g_context.unlit_pipeline_per_frame_binding_descriptor_table,
-            .binding = 0,
-            .array_element = 0,
-
-            .buffer = g_context.ubo_unlit_per_frame,
-            .buffer_offset = 0,
-            .buffer_range = 0,
-        },
-    };
-    ghi::update_descriptor_tables(g_context.device, unlit_pipeline_descriptor_updates);
+                                                                 .buffer = instance_data->per_frame_ubo,
+                                                                 .buffer_offset = 0,
+                                                                 .buffer_range = 0,
+                                                             },
+                                                         });
 
     return {};
   }

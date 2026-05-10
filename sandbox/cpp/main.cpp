@@ -1,4 +1,4 @@
-// IAVis: IA Real-Time Rendering Library
+// IAVis: IA Real-Time Visualization Library
 // Copyright (C) 2026 IAS (ias@iasoft.dev)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,14 +13,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "glm/ext/matrix_clip_space.hpp"
-
 #include <auxid/containers/vec.hpp>
 
 #include <iavis/iavis.hpp>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 namespace iavis
 {
@@ -29,8 +30,7 @@ namespace iavis
     auto &logger = auxid::get_thread_logger();
 
     iavis::InitInfo init_info{
-        .app_name = "IAVis Sandbox",
-        .validation_enabled = true,
+        .debug_mode = true,
         .surface_width = 800,
         .surface_height = 600,
         .surface_creation_callback = [](void *instance_handle, void *user_data) -> void * {
@@ -47,7 +47,7 @@ namespace iavis
     if (!SDL_Init(SDL_INIT_VIDEO))
       return fail("failed to initialize SDL '%s'", SDL_GetError());
 
-    window = SDL_CreateWindow(init_info.app_name, init_info.surface_width, init_info.surface_height,
+    window = SDL_CreateWindow("IAVis Sandbox", init_info.surface_width, init_info.surface_height,
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
 
     if (!window)
@@ -55,31 +55,21 @@ namespace iavis
 
     init_info.surface_creation_callback_user_data = window;
 
-    AU_TRY_DISCARD(iavis::initialize(init_info));
+    AU_TRY_VAR(instance, iavis::create_instance(init_info));
 
-    iavis::set_clear_color(100.0f / 255.0f, 149.0f / 255.0f, 237.0f / 255.0f);
-
-    iavis::set_camera(Camera{
-        .forward = {0.0f, 0.0f, 1.0f},
-        .position = {0.0f, 0.0f, 10.0f},
-        .projection = EProjection::ORTHOGRAPHIC,
-    });
-
-    const auto texture = AU_TRY(iavis::create_texture_from_file("sandbox/res/negx.jpg"));
-    const auto texture2 = AU_TRY(iavis::create_texture_from_file("sandbox/res/negy.jpg"));
-    const auto material = AU_TRY(iavis::create_material(texture));
-    const auto material2 = AU_TRY(iavis::create_material(texture2));
-
-    iavis::add_drawable(iavis::get_quad_geometry(), material2, glm::vec3(100.0f, 100.0f, 0.0f),
-                        glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(50.0f));
-    iavis::add_drawable(iavis::get_cube_geometry(), material, glm::vec3(300.0f, 100.0f, 0.0f),
-                        glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(50.0f));
-    iavis::add_drawable(iavis::get_sphere_geometry(), material, glm::vec3(300.0f, 300.0f, 0.0f),
-                        glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(50.0f));
-
-    AU_TRY_DISCARD(iavis::flush_new_resources());
+    iavis::set_background_color(instance, {100.0f / 255.0f, 149.0f / 255.0f, 237.0f / 255.0f});
 
     SDL_ShowWindow(window);
+
+    AU_TRY_VAR(texture, iavis::create_texture_from_file(instance, "sandbox/res/negx.jpg"));
+    AU_TRY_VAR(material, iavis::create_material(instance, texture, {1.0f, 1.0f, 1.0f}));
+
+    iavis::set_projection_matrix(instance, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
+    iavis::set_view_matrix(
+        instance, glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+
+    const auto cube = iavis::get_cube_geometry(instance);
+    AU_TRY_VAR(entity, iavis::add_entity(instance, cube, iavis::get_default_material(instance)));
 
     logger.info("successfully initialized the engine");
 
@@ -100,10 +90,14 @@ namespace iavis
       delta_time = current_frame - last_frame;
       last_frame = current_frame;
 
-      iavis::render();
+      iavis::set_entity_transform(
+          instance, entity,
+          glm::rotate(glm::mat4(1.0f), current_frame * glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+
+      iavis::update_instance(instance);
     }
 
-    iavis::shutdown();
+    iavis::destroy_instance(instance);
 
     logger.info("cleanly exited the engine");
 

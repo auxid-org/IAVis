@@ -5,5 +5,6 @@
     "C_Cpp.codeAnalysis.clangTidy.useBuildPath": false,
     "C_Cpp.codeAnalysis.clangTidy.config": "",
     "C_Cpp.clang_format_fallbackStyle": "Microsoft",
-    "cmake.copyCompileCommands": "${workspaceFolder}/compile_commands.json"
+    "cmake.copyCompileCommands": "${workspaceFolder}/compile_commands.json",
+    "dotnet.defaultSolution": "disable"
 }

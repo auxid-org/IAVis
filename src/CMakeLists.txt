@@ -9,6 +9,11 @@ target_include_directories(IAVis PUBLIC
 target_include_directories(IAVis PRIVATE hpp)
 
 target_link_libraries(IAVis PUBLIC
+        libauxid
+        auxid_platform_standard
+)
+
+target_link_libraries(IAVis PRIVATE
         glm
         IAGHI
 )
