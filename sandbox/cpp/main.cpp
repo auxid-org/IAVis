@@ -69,7 +69,7 @@ namespace iavis
         instance, glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
 
     const auto cube = iavis::get_cube_geometry(instance);
-    AU_TRY_VAR(entity, iavis::add_entity(instance, cube, iavis::get_default_material(instance)));
+    AU_TRY_VAR(entity, iavis::add_entity(instance, cube, material));
 
     logger.info("successfully initialized the engine");
 

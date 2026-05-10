@@ -29,11 +29,11 @@ namespace iavis
   // -----------------------------------------------------------------------------
 
   typedef struct Instance_T *Instance;
-  typedef struct Geometry_T *Geometry;
   typedef struct Entity_T *Entity;
 
-  using Texture = usize;
-  using Material = usize;
+  enum class Texture : usize {};
+  enum class Geometry : usize {};
+  enum class Material : usize {};
 
   // -----------------------------------------------------------------------------
   // Enums
@@ -64,8 +64,11 @@ namespace iavis
 
     u32 pack_to_u32() const
     {
-      return (static_cast<u32>(r * 255.0f) << 16) | (static_cast<u32>(g * 255.0f) << 8) |
-             (static_cast<u32>(b * 255.0f));
+      const f32 cr = r < 0.0f ? 0.0f : (r > 1.0f ? 1.0f : r);
+      const f32 cg = g < 0.0f ? 0.0f : (g > 1.0f ? 1.0f : g);
+      const f32 cb = b < 0.0f ? 0.0f : (b > 1.0f ? 1.0f : b);
+      return (static_cast<u32>(cr * 255.0f) << 16) | (static_cast<u32>(cg * 255.0f) << 8) |
+             (static_cast<u32>(cb * 255.0f));
     }
 
     static Color white()
@@ -136,11 +139,11 @@ namespace iavis
   // API
   // -----------------------------------------------------------------------------
 
-  constexpr Texture DEFAULT_TEXTURE = 0;
-  constexpr Texture BLANK_TEXTURE = 1;
+  constexpr Texture DEFAULT_TEXTURE = static_cast<Texture>(0);
+  constexpr Texture BLANK_TEXTURE = static_cast<Texture>(1);
 
-  constexpr Material DEFAULT_MATERIAL = 0;
-  constexpr Material BLANK_MATERIAL = 1;
+  constexpr Material DEFAULT_MATERIAL = static_cast<Material>(0);
+  constexpr Material BLANK_MATERIAL = static_cast<Material>(1);
 
   auto create_instance(const InstanceCreateInfo &create_info) -> Result<Instance>;
   auto destroy_instance(Instance instance) -> void;

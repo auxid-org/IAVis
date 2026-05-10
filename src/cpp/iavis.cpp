@@ -21,8 +21,6 @@ namespace iavis
   auto create_default_geometries(Instance instance) -> Result<void>;
   auto create_default_textures_and_materials(Instance instance) -> Result<void>;
 
-  auto destroy_geometry(Instance instance, Geometry geometry) -> void;
-
   auto update_resources(Instance instance) -> void;
 
   auto create_instance(const InstanceCreateInfo &create_info) -> Result<Instance>
@@ -58,22 +56,20 @@ namespace iavis
 
     ghi::wait_idle(instance_data->device);
 
-    for (const auto &texture : instance_data->textures)
+    for (const auto &image : instance_data->textures)
     {
-      if (texture == reinterpret_cast<Texture>(ghi::utils::get_default_image()))
+      if (image == ghi::utils::get_default_image())
         continue;
 
-      const auto image = reinterpret_cast<ghi::Image>(texture);
       ghi::destroy_images(instance_data->device, {image});
     }
+    instance_data->textures.clear();
 
-    for (const auto &material : instance_data->materials)
-    {
-      // [IATODO]
-    }
+    instance_data->materials.clear();
 
     for (const auto &geometry : instance_data->geometries)
-      destroy_geometry(instance, reinterpret_cast<Geometry>(geometry));
+      ghi::destroy_buffers(instance_data->device, {geometry.vertex_buffer, geometry.index_buffer});
+    instance_data->geometries.clear();
 
     ghi::destroy_pipeline(instance_data->device, instance_data->main_pass_pipeline);
 
@@ -93,38 +89,39 @@ namespace iavis
   {
     const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
-    if AU_UNLIKELY (instance_data->texture_update_count > 0)
+    if AU_UNLIKELY (!instance_data->dirty_textures.empty())
     {
       Vec<ghi::DescriptorUpdate> updates;
-      for (u32 i = 0; i < instance_data->texture_update_count; ++i)
+      for (const auto index : instance_data->dirty_textures)
       {
         updates.push_back({
             .table = instance_data->global_descriptor_table,
             .binding = 1,
-            .array_element = instance_data->texture_update_start + i,
+            .array_element = index,
 
-            .image = reinterpret_cast<ghi::Image>(instance_data->textures[instance_data->texture_update_start + i]),
+            .image = instance_data->textures[index],
             .sampler = ghi::utils::get_default_sampler(),
         });
       }
 
       ghi::update_descriptor_tables(instance_data->device, updates);
 
-      instance_data->texture_update_count = 0;
+      instance_data->dirty_textures.clear();
     }
 
-    if AU_UNLIKELY (instance_data->material_update_count > 0)
+    if AU_UNLIKELY (!instance_data->dirty_materials.empty())
     {
       const auto ptr =
           static_cast<MaterialData *>(ghi::map_buffer(instance_data->device, instance_data->material_ssbo));
 
-      memcpy(ptr + instance_data->material_update_start,
-             instance_data->materials.data() + instance_data->material_update_start,
-             instance_data->material_update_count * sizeof(MaterialData));
+      for (const auto index : instance_data->dirty_materials)
+      {
+        memcpy(ptr + index, &instance_data->materials[index], sizeof(MaterialData));
+      }
 
       ghi::unmap_buffer(instance_data->device, instance_data->material_ssbo);
 
-      instance_data->material_update_count = 0;
+      instance_data->dirty_materials.clear();
     }
   }
 
@@ -141,7 +138,7 @@ namespace iavis
     const auto cmd = ghi::begin_frame(instance_data->device);
 
     const auto ptr = ghi::map_frame_bound_buffer(instance_data->device, instance_data->per_frame_ubo);
-    memcpy(ptr, &instance_data->view_matrix, sizeof(instance_data->view_matrix));
+    memcpy(ptr, &instance_data->per_frame_data, sizeof(PerFrameUBO));
     ghi::unmap_buffer(instance_data->device, instance_data->per_frame_ubo);
 
     u32 w, h;
@@ -158,11 +155,12 @@ namespace iavis
 
     for (const auto &entity : instance_data->entities)
     {
-      if (entity == nullptr)
-        continue;
-
       pc.model_matrix = entity->transform_matrix;
-      pc.material_index = entity->material;
+      glm::mat3 nm = glm::transpose(glm::inverse(glm::mat3(entity->transform_matrix)));
+      pc.normal_matrix_col0 = nm[0];
+      pc.normal_matrix_col1 = nm[1];
+      pc.normal_matrix_col2 = nm[2];
+      pc.material_index = static_cast<u32>(entity->material);
       ghi::cmd_push_constants(cmd, instance_data->main_pass_pipeline, 0, sizeof(pc), &pc);
 
       const auto &geom = *entity->geometry_data;
@@ -204,17 +202,17 @@ namespace iavis
   {
     const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
-    instance_data->view_matrix = view_matrix;
+    instance_data->per_frame_data.view = view_matrix;
   }
 
   auto set_projection_matrix(Instance instance, const glm::mat4 &projection_matrix) -> void
   {
     const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
-    instance_data->projection_matrix = projection_matrix;
+    instance_data->global_data.projection = projection_matrix;
 
     const auto ptr = ghi::map_buffer(instance_data->device, instance_data->global_ubo);
-    memcpy(ptr, &instance_data->projection_matrix, sizeof(instance_data->projection_matrix));
+    memcpy(ptr, &instance_data->global_data, sizeof(GlobalDataUBO));
     ghi::unmap_buffer(instance_data->device, instance_data->global_ubo);
   }
 
@@ -229,32 +227,24 @@ namespace iavis
     const auto index_buffer = AU_TRY(ghi::utils::create_device_local_buffer(
         instance_data->device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes()));
 
-    const auto result = new GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
+    const auto result = GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
 
     instance_data->geometries.push_back(result);
 
-    return reinterpret_cast<Geometry>(result);
+    return static_cast<Geometry>(instance_data->geometries.size() - 1);
   }
 
   auto create_texture_from_file(Instance instance, const String &path) -> Result<Texture>
   {
     const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    if (instance_data->textures.size() >= MAX_TEXTURES)
+      return fail("max texture count reached");
+
     const auto image = AU_TRY(ghi::utils::create_image_from_file(instance_data->device, path.c_str()));
-    instance_data->textures.push_back(reinterpret_cast<Texture>(image));
-    if (!instance_data->texture_update_count)
-      instance_data->texture_update_start = instance_data->textures.size() - 1;
-    instance_data->texture_update_count++;
-    return reinterpret_cast<Texture>(instance_data->textures.size() - 1);
-  }
-
-  auto destroy_geometry(Instance instance, Geometry geometry) -> void
-  {
-    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
-    const auto geometry_data = reinterpret_cast<GeometryData *>(geometry);
-
-    ghi::destroy_buffers(instance_data->device, {geometry_data->vertex_buffer, geometry_data->index_buffer});
-
-    delete geometry_data;
+    const u32 index = static_cast<u32>(instance_data->textures.size());
+    instance_data->textures.push_back(image);
+    instance_data->dirty_textures.push_back(index);
+    return static_cast<Texture>(index);
   }
 
   auto get_quad_geometry(Instance instance) -> Geometry
@@ -284,39 +274,41 @@ namespace iavis
   auto create_texture(Instance instance, u32 width, u32 height, Span<const u8> data) -> Result<Texture>
   {
     const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    if (instance_data->textures.size() >= MAX_TEXTURES)
+      return fail("max texture count reached");
+
     const auto image = AU_TRY(ghi::utils::create_image_from_rgba(instance_data->device, width, height, data.data()));
-    instance_data->textures.push_back(reinterpret_cast<Texture>(image));
-    if (!instance_data->texture_update_count)
-      instance_data->texture_update_start = instance_data->textures.size() - 1;
-    instance_data->texture_update_count++;
-    return reinterpret_cast<Texture>(instance_data->textures.size() - 1);
+    const u32 index = static_cast<u32>(instance_data->textures.size());
+    instance_data->textures.push_back(image);
+    instance_data->dirty_textures.push_back(index);
+    return static_cast<Texture>(index);
   }
 
   auto create_material(Instance instance, Texture diffuse, const Color &color) -> Result<Material>
   {
     const auto instance_data = reinterpret_cast<InstanceData *>(instance);
+    if (instance_data->materials.size() >= MAX_MATERIALS)
+      return fail("max material count reached");
 
     auto result = MaterialData();
 
-    result.diffuse_texture = diffuse;
+    result.diffuse_texture = static_cast<u32>(diffuse);
     result.diffuse_color = color.pack_to_u32();
 
+    const u32 index = static_cast<u32>(instance_data->materials.size());
     instance_data->materials.push_back(result);
+    instance_data->dirty_materials.push_back(index);
 
-    if (!instance_data->material_update_count)
-      instance_data->material_update_start = instance_data->materials.size() - 1;
-    instance_data->material_update_count++;
-
-    return reinterpret_cast<Material>(instance_data->materials.size() - 1);
+    return static_cast<Material>(index);
   }
 
   auto add_entity(Instance instance, Geometry geometry, Material material) -> Result<Entity>
   {
-    AU_UNUSED(instance);
+    const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
     const auto result = new EntityData();
 
-    result->geometry_data = reinterpret_cast<GeometryData *>(geometry);
+    result->geometry_data = &instance_data->geometries[static_cast<usize>(geometry)];
     result->material = material;
 
     reinterpret_cast<InstanceData *>(instance)->entities.push_back(result);
@@ -328,11 +320,13 @@ namespace iavis
   {
     AU_UNUSED(instance);
     const auto entity_data = reinterpret_cast<EntityData *>(entity);
-    for (auto &e : reinterpret_cast<InstanceData *>(instance)->entities) // [IATODO]
+    auto &entities = reinterpret_cast<InstanceData *>(instance)->entities;
+    for (size_t i = 0; i < entities.size(); ++i)
     {
-      if (e == entity_data)
+      if (entities[i] == entity_data)
       {
-        e = nullptr;
+        entities[i] = entities.back();
+        entities.pop_back();
         break;
       }
     }
@@ -350,27 +344,27 @@ namespace iavis
 namespace iavis
 {
   const Vec<GeometryVertex> QUAD_VERTICES = {
-      {{-1.0f, -1.0f}, 0.0f, {0.0f}, 0.0f},
-      {{1.0f, -1.0f}, 1.0f, {0.0f}, 0.0f},
-      {{1.0f, 1.0f}, 1.0f, {0.0f}, 1.0f},
-      {{-1.0f, 1.0f}, 0.0f, {0.0f}, 1.0f},
+      {{-1.0f, -1.0f}, 0.0f, {0.0f, 0.0f, 1.0f}, 0.0f},
+      {{1.0f, -1.0f}, 1.0f, {0.0f, 0.0f, 1.0f}, 0.0f},
+      {{1.0f, 1.0f}, 1.0f, {0.0f, 0.0f, 1.0f}, 1.0f},
+      {{-1.0f, 1.0f}, 0.0f, {0.0f, 0.0f, 1.0f}, 1.0f},
   };
 
   const Vec<u32> QUAD_INDICES = {0, 1, 2, 0, 2, 3};
 
   const Vec<GeometryVertex> CUBE_VERTICES = {
-      {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f}, 0.0f},  {{0.5f, -0.5f, 0.5f}, 1.0f, {0.0f}, 0.0f},
-      {{0.5f, 0.5f, 0.5f}, 1.0f, {0.0f}, 1.0f},    {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f}, 1.0f},
-      {{0.5f, -0.5f, -0.5f}, 0.0f, {0.0f}, 0.0f},  {{-0.5f, -0.5f, -0.5f}, 1.0f, {0.0f}, 0.0f},
-      {{-0.5f, 0.5f, -0.5f}, 1.0f, {0.0f}, 1.0f},  {{0.5f, 0.5f, -0.5f}, 0.0f, {0.0f}, 1.0f},
-      {{-0.5f, -0.5f, -0.5f}, 0.0f, {0.0f}, 0.0f}, {{-0.5f, -0.5f, 0.5f}, 1.0f, {0.0f}, 0.0f},
-      {{-0.5f, 0.5f, 0.5f}, 1.0f, {0.0f}, 1.0f},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {0.0f}, 1.0f},
-      {{0.5f, -0.5f, 0.5f}, 0.0f, {0.0f}, 0.0f},   {{0.5f, -0.5f, -0.5f}, 1.0f, {0.0f}, 0.0f},
-      {{0.5f, 0.5f, -0.5f}, 1.0f, {0.0f}, 1.0f},   {{0.5f, 0.5f, 0.5f}, 0.0f, {0.0f}, 1.0f},
-      {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f}, 0.0f},   {{0.5f, 0.5f, 0.5f}, 1.0f, {0.0f}, 0.0f},
-      {{0.5f, 0.5f, -0.5f}, 1.0f, {0.0f}, 1.0f},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {0.0f}, 1.0f},
-      {{-0.5f, -0.5f, -0.5f}, 0.0f, {0.0f}, 0.0f}, {{0.5f, -0.5f, -0.5f}, 1.0f, {0.0f}, 0.0f},
-      {{0.5f, -0.5f, 0.5f}, 1.0f, {0.0f}, 1.0f},   {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f}, 1.0f}};
+      {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f, 0.0f, 1.0f}, 0.0f},  {{0.5f, -0.5f, 0.5f}, 1.0f, {0.0f, 0.0f, 1.0f}, 0.0f},
+      {{0.5f, 0.5f, 0.5f}, 1.0f, {0.0f, 0.0f, 1.0f}, 1.0f},    {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f, 0.0f, 1.0f}, 1.0f},
+      {{0.5f, -0.5f, -0.5f}, 0.0f, {0.0f, 0.0f, -1.0f}, 0.0f},  {{-0.5f, -0.5f, -0.5f}, 1.0f, {0.0f, 0.0f, -1.0f}, 0.0f},
+      {{-0.5f, 0.5f, -0.5f}, 1.0f, {0.0f, 0.0f, -1.0f}, 1.0f},  {{0.5f, 0.5f, -0.5f}, 0.0f, {0.0f, 0.0f, -1.0f}, 1.0f},
+      {{-0.5f, -0.5f, -0.5f}, 0.0f, {-1.0f, 0.0f, 0.0f}, 0.0f}, {{-0.5f, -0.5f, 0.5f}, 1.0f, {-1.0f, 0.0f, 0.0f}, 0.0f},
+      {{-0.5f, 0.5f, 0.5f}, 1.0f, {-1.0f, 0.0f, 0.0f}, 1.0f},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {-1.0f, 0.0f, 0.0f}, 1.0f},
+      {{0.5f, -0.5f, 0.5f}, 0.0f, {1.0f, 0.0f, 0.0f}, 0.0f},   {{0.5f, -0.5f, -0.5f}, 1.0f, {1.0f, 0.0f, 0.0f}, 0.0f},
+      {{0.5f, 0.5f, -0.5f}, 1.0f, {1.0f, 0.0f, 0.0f}, 1.0f},   {{0.5f, 0.5f, 0.5f}, 0.0f, {1.0f, 0.0f, 0.0f}, 1.0f},
+      {{-0.5f, 0.5f, 0.5f}, 0.0f, {0.0f, 1.0f, 0.0f}, 0.0f},   {{0.5f, 0.5f, 0.5f}, 1.0f, {0.0f, 1.0f, 0.0f}, 0.0f},
+      {{0.5f, 0.5f, -0.5f}, 1.0f, {0.0f, 1.0f, 0.0f}, 1.0f},   {{-0.5f, 0.5f, -0.5f}, 0.0f, {0.0f, 1.0f, 0.0f}, 1.0f},
+      {{-0.5f, -0.5f, -0.5f}, 0.0f, {0.0f, -1.0f, 0.0f}, 0.0f}, {{0.5f, -0.5f, -0.5f}, 1.0f, {0.0f, -1.0f, 0.0f}, 0.0f},
+      {{0.5f, -0.5f, 0.5f}, 1.0f, {0.0f, -1.0f, 0.0f}, 1.0f},   {{-0.5f, -0.5f, 0.5f}, 0.0f, {0.0f, -1.0f, 0.0f}, 1.0f}};
 
   const Vec<u32> CUBE_INDICES = {0,  2,  1,  2,  0,  3,  4,  6,  5,  6,  4,  7,  8,  10, 9,  10, 8,  11,
                                  12, 14, 13, 14, 12, 15, 16, 18, 17, 18, 16, 19, 20, 22, 21, 22, 20, 23};
@@ -391,8 +385,10 @@ namespace iavis
       const f32 z = radius * sin(sector_angle);
       const f32 u = static_cast<f32>(i) / sector_count;
 
-      out_vertices.push_back({{x, -half_height, z}, u, {0.0f}, 1.0f});
-      out_vertices.push_back({{x, half_height, z}, u, {0.0f}, 0.0f});
+      const f32 nx = cos(sector_angle);
+      const f32 nz = sin(sector_angle);
+      out_vertices.push_back({{x, -half_height, z}, u, {nx, 0.0f, nz}, 1.0f});
+      out_vertices.push_back({{x, half_height, z}, u, {nx, 0.0f, nz}, 0.0f});
     }
 
     for (u32 i = 0; i < sector_count; ++i)
@@ -433,7 +429,10 @@ namespace iavis
         const f32 z = xy * sin(sector_angle);
         const f32 u = static_cast<f32>(j) / sector_count;
         const f32 v = static_cast<f32>(i) / stack_count;
-        out_vertices.push_back({{x, y, z}, u, {0.0f}, 1.0f - v});
+        const f32 nx = x / radius;
+        const f32 ny = y / radius;
+        const f32 nz = z / radius;
+        out_vertices.push_back({{x, y, z}, u, {nx, ny, nz}, 1.0f - v});
       }
     }
 
@@ -486,13 +485,22 @@ namespace iavis
   {
     const auto instance_data = reinterpret_cast<InstanceData *>(instance);
 
-    instance_data->textures.push_back(reinterpret_cast<Texture>(ghi::utils::get_default_image()));
-    instance_data->texture_update_start = 0;
-    instance_data->texture_update_count = 1;
+    instance_data->textures.push_back(ghi::utils::get_default_image());
+    instance_data->dirty_textures.push_back(0);
+
+    u8 black_pixel[4] = {0, 0, 0, 255};
+    const auto blank_image = AU_TRY(ghi::utils::create_image_from_rgba(instance_data->device, 1, 1, black_pixel));
+    instance_data->textures.push_back(blank_image);
+    instance_data->dirty_textures.push_back(1);
 
     instance_data->materials.push_back(MaterialData());
-    instance_data->material_update_start = 0;
-    instance_data->material_update_count = 1;
+    instance_data->dirty_materials.push_back(0);
+
+    MaterialData blank_material{};
+    blank_material.diffuse_texture = 1;
+    blank_material.diffuse_color = Color::black().pack_to_u32();
+    instance_data->materials.push_back(blank_material);
+    instance_data->dirty_materials.push_back(1);
 
     return {};
   }
@@ -520,14 +528,14 @@ layout(set = 1, binding = 0) uniform PerFrameUBO_T {
 
 layout(push_constant, std430) uniform PushConstants {
     mat4 model_matrix;
-    vec3 view_position;
+    mat3 normal_matrix;
     uint material_index;
 } pc;
 
 void main() {
    vec4 world_pos = pc.model_matrix * vec4(in_position_u.xyz, 1.0);
    out_frag_pos = world_pos.xyz;
-   out_normal = mat3(transpose(inverse(pc.model_matrix))) * in_normal_v.xyz;
+   out_normal = pc.normal_matrix * in_normal_v.xyz;
    out_uv = vec2(in_position_u.w, in_normal_v.w);
    gl_Position = global_data.projection * per_frame_data.view * world_pos;
 }
@@ -571,7 +579,7 @@ layout(set = 0, binding = 2) readonly buffer MaterialStorageBuffer {
 
 layout(push_constant, std430) uniform PushConstants {
     mat4 model_matrix;
-    vec3 view_position;
+    mat3 normal_matrix;
     uint material_index;
 } pc;
 
@@ -596,17 +604,17 @@ void main() {
         instance_data->device,
         {
             ghi::BufferDesc{
-                .size_bytes = sizeof(glm::mat4), // [IATODO]
+                .size_bytes = sizeof(GlobalDataUBO),
                 .usage = ghi::EBufferUsage::StaticUniform,
                 .cpu_visible = true,
             },
             ghi::BufferDesc{
-                .size_bytes = sizeof(glm::mat4), // [IATODO]
+                .size_bytes = sizeof(PerFrameUBO),
                 .usage = ghi::EBufferUsage::FrameBoundUniform,
                 .cpu_visible = true,
             },
             ghi::BufferDesc{
-                .size_bytes = sizeof(MaterialData) * 1000, // [IATODO]
+                .size_bytes = sizeof(MaterialData) * MAX_MATERIALS,
                 .usage = ghi::EBufferUsage::StaticStorage,
                 .cpu_visible = true,
             },
@@ -625,7 +633,7 @@ void main() {
                                             },
                                             ghi::BindingLayoutEntry{
                                                 .binding = 1,
-                                                .count = 1000, // [IATODO]
+                                                .count = MAX_TEXTURES,
                                                 .visibility = ghi::EShaderStage::Fragment,
                                                 .type = ghi::EDescriptorType::CombinedImageSampler,
                                             },

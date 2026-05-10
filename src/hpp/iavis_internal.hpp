@@ -29,6 +29,9 @@
 
 namespace iavis
 {
+  constexpr u32 MAX_TEXTURES = 1000;
+  constexpr u32 MAX_MATERIALS = 1000;
+
   struct GeometryData
   {
     ghi::Buffer vertex_buffer;
@@ -68,16 +71,31 @@ namespace iavis
   struct MainPassPushConstantData
   {
     glm::mat4 model_matrix;
-    glm::vec3 view_position;
+    glm::vec3 normal_matrix_col0;
+    f32 _pad0;
+    glm::vec3 normal_matrix_col1;
+    f32 _pad1;
+    glm::vec3 normal_matrix_col2;
+    f32 _pad2;
     u32 material_index;
+  };
+
+  struct GlobalDataUBO
+  {
+    glm::mat4 projection;
+  };
+
+  struct PerFrameUBO
+  {
+    glm::mat4 view;
   };
 
   struct InstanceData
   {
     ghi::Device device;
 
-    glm::mat4 projection_matrix{1.0f};
-    glm::mat4 view_matrix{1.0f};
+    GlobalDataUBO global_data;
+    PerFrameUBO per_frame_data;
 
     Geometry quad_geometry;
     Geometry cube_geometry;
@@ -96,14 +114,12 @@ namespace iavis
 
     Texture blank_texture{};
 
-    Vec<Texture> textures;
+    Vec<ghi::Image> textures;
     Vec<MaterialData> materials;
-    Vec<GeometryData *> geometries;
+    Vec<GeometryData> geometries;
     Vec<EntityData *> entities;
 
-    u32 texture_update_start{};
-    u32 texture_update_count{};
-    u32 material_update_start{};
-    u32 material_update_count{};
+    Vec<u32> dirty_textures;
+    Vec<u32> dirty_materials;
   };
 } // namespace iavis
