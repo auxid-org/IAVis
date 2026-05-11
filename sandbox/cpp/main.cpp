@@ -29,7 +29,7 @@ namespace iavis
   {
     auto &logger = auxid::get_thread_logger();
 
-    iavis::InitInfo init_info{
+    iavis::InstanceCreateInfo init_info{
         .debug_mode = true,
         .surface_width = 800,
         .surface_height = 600,
@@ -56,20 +56,21 @@ namespace iavis
     init_info.surface_creation_callback_user_data = window;
 
     AU_TRY_VAR(instance, iavis::create_instance(init_info));
+    AU_TRY_VAR(scene, iavis::create_scene(instance));
 
     iavis::set_background_color(instance, {100.0f / 255.0f, 149.0f / 255.0f, 237.0f / 255.0f});
 
     SDL_ShowWindow(window);
 
-    AU_TRY_VAR(texture, iavis::create_texture_from_file(instance, "sandbox/res/negx.jpg"));
-    AU_TRY_VAR(material, iavis::create_material(instance, texture, {1.0f, 1.0f, 1.0f}));
+    AU_TRY_VAR(texture, iavis::create_texture_from_file(scene, "sandbox/res/negx.jpg"));
+    AU_TRY_VAR(material, iavis::create_material(scene, texture, {1.0f, 1.0f, 1.0f}));
 
     iavis::set_projection_matrix(instance, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
     iavis::set_view_matrix(
         instance, glm::lookAt(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
 
-    const auto cube = iavis::get_cube_geometry(instance);
-    AU_TRY_VAR(entity, iavis::add_entity(instance, cube, material));
+    const auto cube = iavis::get_cube_geometry(scene);
+    AU_TRY_VAR(entity, iavis::add_entity(scene, cube, material));
 
     logger.info("successfully initialized the engine");
 
@@ -91,13 +92,11 @@ namespace iavis
       last_frame = current_frame;
 
       iavis::set_entity_transform(
-          instance, entity,
+          scene, entity,
           glm::rotate(glm::mat4(1.0f), current_frame * glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
 
-      iavis::update_instance(instance);
+      iavis::render_scene(scene);
     }
-
-    iavis::destroy_instance(instance);
 
     logger.info("cleanly exited the engine");
 

@@ -90,36 +90,42 @@ namespace iavis
     glm::mat4 view;
   };
 
-  struct InstanceData
+  struct Scene_T
   {
-    ghi::Device device;
-
-    GlobalDataUBO global_data;
-    PerFrameUBO per_frame_data;
+    Instance_T *instance;
 
     Geometry quad_geometry;
     Geometry cube_geometry;
     Geometry sphere_geometry;
     Geometry cylinder_geometry;
 
-    ghi::Buffer global_ubo;
-    ghi::Buffer per_frame_ubo;
     ghi::Buffer material_ssbo;
-    ghi::BindingLayout global_ubo_layout;
-    ghi::BindingLayout per_frame_ubo_layout;
     ghi::DescriptorTable global_descriptor_table;
-    ghi::DescriptorTable per_frame_descriptor_table;
-
-    ghi::Pipeline main_pass_pipeline;
 
     Texture blank_texture{};
 
     Vec<ghi::Image> textures;
     Vec<MaterialData> materials;
     Vec<GeometryData> geometries;
-    Vec<EntityData *> entities;
+    Vec<EntityData> entities;
 
     Vec<u32> dirty_textures;
     Vec<u32> dirty_materials;
+  };
+
+  struct Instance_T
+  {
+    ghi::Device device;
+
+    GlobalDataUBO global_data;
+    PerFrameUBO per_frame_data;
+
+    ghi::Buffer global_ubo;
+    ghi::Buffer per_frame_ubo;
+    ghi::BindingLayout global_ubo_layout;
+    ghi::BindingLayout per_frame_ubo_layout;
+    ghi::DescriptorTable per_frame_descriptor_table;
+
+    ghi::Pipeline main_pass_pipeline;
   };
 } // namespace iavis
