@@ -35,7 +35,7 @@ namespace iavis
 
     auto result = Box<Context_T, Deleter_Context_T<HeapAllocator>>(context, Deleter_Context_T<HeapAllocator>());
 
-    context->device = AU_TRY(ghi::create_device({
+    AU_TRY_VAR(device, ghi::create_device({
         .app_name = "IAVis",
         .validation_enabled = create_info.debug_mode,
         .surface_width = create_info.surface_width,
@@ -43,6 +43,7 @@ namespace iavis
         .surface_creation_callback = create_info.surface_creation_callback,
         .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
     }));
+    context->device = device;
 
     AU_TRY_DISCARD(ghi::utils::initialize(context->device));
 
@@ -313,10 +314,10 @@ namespace iavis
 
   auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>
   {
-    const auto vertex_buffer =
-        AU_TRY(ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex,
+    AU_TRY_VAR(vertex_buffer,
+               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex,
                                                       vertices.size_bytes(), vertices.data(), vertices.size_bytes()));
-    const auto index_buffer = AU_TRY(ghi::utils::create_device_local_buffer(
+    AU_TRY_VAR(index_buffer, ghi::utils::create_device_local_buffer(
         scene->context->device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes()));
 
     const auto result = GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
@@ -331,7 +332,7 @@ namespace iavis
     if (scene->textures.size() >= MAX_TEXTURES)
       return fail("max texture count reached");
 
-    const auto image = AU_TRY(ghi::utils::create_image_from_file(scene->context->device, path.c_str()));
+    AU_TRY_VAR(image, ghi::utils::create_image_from_file(scene->context->device, path.c_str()));
     const u32 index = static_cast<u32>(scene->textures.size());
     scene->textures.push_back(image);
     scene->dirty_textures.push_back(index);
@@ -363,7 +364,7 @@ namespace iavis
     if (scene->textures.size() >= MAX_TEXTURES)
       return fail("max texture count reached");
 
-    const auto image = AU_TRY(ghi::utils::create_image_from_rgba(scene->context->device, width, height, data.data()));
+    AU_TRY_VAR(image, ghi::utils::create_image_from_rgba(scene->context->device, width, height, data.data()));
     const u32 index = static_cast<u32>(scene->textures.size());
     scene->textures.push_back(image);
     scene->dirty_textures.push_back(index);
@@ -551,19 +552,23 @@ namespace iavis
 
   auto create_default_geometries(Scene &scene) -> Result<void>
   {
-    scene->quad_geometry = AU_TRY(create_geometry(scene, QUAD_VERTICES, QUAD_INDICES));
-    scene->cube_geometry = AU_TRY(create_geometry(scene, CUBE_VERTICES, CUBE_INDICES));
+    AU_TRY_VAR(quad_geometry, create_geometry(scene, QUAD_VERTICES, QUAD_INDICES));
+    scene->quad_geometry = quad_geometry;
+    AU_TRY_VAR(cube_geometry, create_geometry(scene, CUBE_VERTICES, CUBE_INDICES));
+    scene->cube_geometry = cube_geometry;
     {
       Vec<GeometryVertex> vertices;
       Vec<u32> indices;
       generate_sphere(1.0f, 16, 16, vertices, indices);
-      scene->sphere_geometry = AU_TRY(create_geometry(scene, vertices, indices));
+      AU_TRY_VAR(sphere_geometry, create_geometry(scene, vertices, indices));
+      scene->sphere_geometry = sphere_geometry;
     }
     {
       Vec<GeometryVertex> vertices;
       Vec<u32> indices;
       generate_cylinder(1.0f, 1.0f, 16, vertices, indices);
-      scene->cylinder_geometry = AU_TRY(create_geometry(scene, vertices, indices));
+      AU_TRY_VAR(cylinder_geometry, create_geometry(scene, vertices, indices));
+      scene->cylinder_geometry = cylinder_geometry;
     }
 
     return {};
@@ -575,7 +580,7 @@ namespace iavis
     scene->dirty_textures.push_back(0);
 
     u8 black_pixel[4] = {0, 0, 0, 255};
-    const auto blank_image = AU_TRY(ghi::utils::create_image_from_rgba(scene->context->device, 1, 1, black_pixel));
+    AU_TRY_VAR(blank_image, ghi::utils::create_image_from_rgba(scene->context->device, 1, 1, black_pixel));
     scene->textures.push_back(blank_image);
     scene->dirty_textures.push_back(1);
 
@@ -753,12 +758,12 @@ void main() {
     AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, true, context->per_frame_ubo_layout,
                                                  {&context->per_frame_descriptor_table}));
 
-    const auto main_pass_vertex_shader = AU_TRY(
+    AU_TRY_VAR(main_pass_vertex_shader,
         ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_VERTEX_SHADER, ghi::EShaderStage::Vertex));
-    const auto main_pass_fragment_shader = AU_TRY(
+    AU_TRY_VAR(main_pass_fragment_shader,
         ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
 
-    context->main_pass_pipeline = AU_TRY(ghi::create_graphics_pipeline(
+    AU_TRY_VAR(main_pass_pipeline, ghi::create_graphics_pipeline(
         context->device,
         {
             .vertex_shader = main_pass_vertex_shader,
@@ -784,6 +789,7 @@ void main() {
                      .offset = sizeof(glm::vec4)},
                 },
         }));
+    context->main_pass_pipeline = main_pass_pipeline;
 
     ghi::destroy_shaders(context->device, {main_pass_vertex_shader, main_pass_fragment_shader});
 
