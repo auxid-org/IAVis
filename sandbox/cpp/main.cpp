@@ -29,7 +29,7 @@ namespace iavis
   {
     auto &logger = auxid::get_thread_logger();
 
-    iavis::InstanceCreateInfo init_info{
+    iavis::ContextCreateInfo init_info{
         .debug_mode = true,
         .surface_width = 800,
         .surface_height = 600,
@@ -55,7 +55,7 @@ namespace iavis
 
     init_info.surface_creation_callback_user_data = window;
 
-    AU_TRY_VAR(instance, iavis::create_instance(init_info));
+    AU_TRY_VAR(instance, iavis::create_context(init_info));
     AU_TRY_VAR(scene, iavis::create_scene(instance));
 
     iavis::set_background_color(instance, {100.0f / 255.0f, 149.0f / 255.0f, 237.0f / 255.0f});

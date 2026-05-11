@@ -26,14 +26,14 @@ namespace iavis
   using namespace au;
   using namespace au::memory;
 
-  struct Instance_T;
+  struct Context_T;
   struct Scene_T;
 
-  auto __internal_destory_instance(HeapAllocator *allocator, Instance_T *instance) -> void;
-  auto __internal_destory_scene(HeapAllocator *allocator, Scene_T *scene) -> void;
+  auto __internal_destroy_context(HeapAllocator *allocator, Context_T *context) -> void;
+  auto __internal_destroy_scene(HeapAllocator *allocator, Scene_T *scene) -> void;
 
-  AU_DECLARE_CUSTOM_DELETER(Instance_T, __internal_destory_instance);
-  AU_DECLARE_CUSTOM_DELETER(Scene_T, __internal_destory_scene);
+  AU_DECLARE_CUSTOM_DELETER(Context_T, __internal_destroy_context);
+  AU_DECLARE_CUSTOM_DELETER(Scene_T, __internal_destroy_scene);
 
   // -----------------------------------------------------------------------------
   // Enums
@@ -62,7 +62,7 @@ namespace iavis
   // Structs
   // -----------------------------------------------------------------------------
 
-  struct InstanceCreateInfo
+  struct ContextCreateInfo
   {
     bool debug_mode;
     u32 surface_width;

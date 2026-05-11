@@ -19,23 +19,22 @@
 
 namespace iavis
 {
-  using Instance = Box<Instance_T, Deleter_Instance_T<HeapAllocator>>;
+  using Context = Box<Context_T, Deleter_Context_T<HeapAllocator>>;
   using Scene = Box<Scene_T, Deleter_Scene_T<HeapAllocator>>;
 
-  auto create_instance(const InstanceCreateInfo &create_info) -> Result<Instance>;
-  auto create_scene(Instance &instance) -> Result<Scene>;
+  auto create_context(const ContextCreateInfo &create_info) -> Result<Context>;
+  auto create_scene(Context &context) -> Result<Scene>;
 
   auto render_scene(Scene &scene) -> void;
 
-  auto get_surface_size(Instance &instance) -> Pair<u32, u32>;
-  auto set_surface_size(Instance &instance, u32 width, u32 height) -> Result<void>;
+  auto get_surface_size(Context &context) -> Pair<u32, u32>;
+  auto set_surface_size(Context &context, u32 width, u32 height) -> Result<void>;
 
-  auto set_background_color(Instance &instance, const Color &color) -> void;
-  auto set_view_matrix(Instance &instance, const glm::mat4 &view_matrix) -> void;
-  auto set_projection_matrix(Instance &instance, const glm::mat4 &projection_matrix) -> void;
+  auto set_background_color(Context &context, const Color &color) -> void;
+  auto set_view_matrix(Context &context, const glm::mat4 &view_matrix) -> void;
+  auto set_projection_matrix(Context &context, const glm::mat4 &projection_matrix) -> void;
 
-  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices)
-      -> Result<Geometry>;
+  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>;
   auto get_quad_geometry(Scene &scene) -> Geometry;
   auto get_cube_geometry(Scene &scene) -> Geometry;
   auto get_sphere_geometry(Scene &scene) -> Geometry;

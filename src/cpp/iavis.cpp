@@ -14,27 +14,28 @@
 // limitations under the License.
 
 #include <iavis_internal.hpp>
+#include <algorithm>
 
 namespace iavis
 {
-  auto create_pipelines(Instance &instance) -> Result<void>;
+  auto create_pipelines(Context &context) -> Result<void>;
   auto create_default_geometries(Scene &scene) -> Result<void>;
   auto create_default_textures_and_materials(Scene &scene) -> Result<void>;
 
   auto update_resources(Scene &scene) -> void;
 
-  auto create_instance(const InstanceCreateInfo &create_info) -> Result<Instance>
+  auto create_context(const ContextCreateInfo &create_info) -> Result<Context>
   {
     HeapAllocator alloc;
-    void *mem = alloc.alloc(sizeof(Instance_T), alignof(Instance_T));
+    void *mem = alloc.alloc(sizeof(Context_T), alignof(Context_T));
     if (!mem)
-      return fail("failed to allocate instance");
+      return fail("failed to allocate context");
 
-    const auto instance = new (mem) Instance_T();
+    const auto context = new (mem) Context_T();
 
-    auto result = Box<Instance_T, Deleter_Instance_T<HeapAllocator>>(instance, Deleter_Instance_T<HeapAllocator>());
+    auto result = Box<Context_T, Deleter_Context_T<HeapAllocator>>(context, Deleter_Context_T<HeapAllocator>());
 
-    instance->device = AU_TRY(ghi::create_device({
+    context->device = AU_TRY(ghi::create_device({
         .app_name = "IAVis",
         .validation_enabled = create_info.debug_mode,
         .surface_width = create_info.surface_width,
@@ -43,7 +44,7 @@ namespace iavis
         .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
     }));
 
-    AU_TRY_DISCARD(ghi::utils::initialize(instance->device));
+    AU_TRY_DISCARD(ghi::utils::initialize(context->device));
 
     AU_TRY_DISCARD(create_pipelines(result));
 
@@ -53,49 +54,51 @@ namespace iavis
     return result;
   }
 
-  auto __internal_destory_instance(HeapAllocator *allocator, Instance_T *instance) -> void
+  auto __internal_destroy_context(HeapAllocator *allocator, Context_T *context) -> void
   {
-    ghi::wait_idle(instance->device);
+    ghi::wait_idle(context->device);
 
-    ghi::destroy_pipeline(instance->device, instance->main_pass_pipeline);
+    ghi::destroy_pipeline(context->device, context->main_pass_pipeline);
 
-    ghi::destroy_binding_layouts(instance->device, {instance->global_ubo_layout, instance->per_frame_ubo_layout});
-    ghi::destroy_buffers(instance->device, {instance->global_ubo, instance->per_frame_ubo});
+    ghi::destroy_binding_layouts(context->device, {context->global_ubo_layout, context->per_frame_ubo_layout});
+    ghi::destroy_buffers(context->device, {context->global_ubo, context->per_frame_ubo, context->instance_ssbo});
 
-    ghi::utils::shutdown(instance->device);
+    ghi::utils::shutdown(context->device);
 
-    ghi::destroy_device(instance->device);
+    ghi::destroy_device(context->device);
 
-    allocator->free(instance, sizeof(Instance_T), alignof(Instance_T));
+    context->~Context_T();
+    allocator->free(context, sizeof(Context_T), alignof(Context_T));
   }
 
-  auto __internal_destory_scene(HeapAllocator *allocator, Scene_T *scene) -> void
+  auto __internal_destroy_scene(HeapAllocator *allocator, Scene_T *scene) -> void
   {
-    ghi::wait_idle(scene->instance->device);
+    ghi::wait_idle(scene->context->device);
 
     for (const auto &image : scene->textures)
     {
       if (image == ghi::utils::get_default_image())
         continue;
 
-      ghi::destroy_images(scene->instance->device, {image});
+      ghi::destroy_images(scene->context->device, {image});
     }
     scene->textures.clear();
 
     scene->materials.clear();
 
     for (const auto &geometry : scene->geometries)
-      ghi::destroy_buffers(scene->instance->device, {geometry.vertex_buffer, geometry.index_buffer});
+      ghi::destroy_buffers(scene->context->device, {geometry.vertex_buffer, geometry.index_buffer});
     scene->geometries.clear();
 
     scene->entities.clear();
 
-    ghi::destroy_buffers(scene->instance->device, {scene->material_ssbo});
+    ghi::destroy_buffers(scene->context->device, {scene->material_ssbo});
 
+    scene->~Scene_T();
     allocator->free(scene, sizeof(Scene_T), alignof(Scene_T));
   }
 
-  auto create_scene(Instance &instance) -> Result<Scene>
+  auto create_scene(Context &context) -> Result<Scene>
   {
     HeapAllocator alloc;
     void *mem = alloc.alloc(sizeof(Scene_T), alignof(Scene_T));
@@ -103,11 +106,11 @@ namespace iavis
       return fail("failed to allocate scene");
 
     const auto scene = new (mem) Scene_T();
-    scene->instance = instance.get();
+    scene->context = context.get();
 
     auto result = Box<Scene_T, Deleter_Scene_T<HeapAllocator>>(scene, Deleter_Scene_T<HeapAllocator>());
 
-    AU_TRY_DISCARD(ghi::create_buffers(instance->device,
+    AU_TRY_DISCARD(ghi::create_buffers(context->device,
                                        {
                                            ghi::BufferDesc{
                                                .size_bytes = sizeof(MaterialData) * MAX_MATERIALS,
@@ -117,29 +120,29 @@ namespace iavis
                                        },
                                        {&scene->material_ssbo}));
 
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(instance->device, false, instance->global_ubo_layout,
+    AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, false, context->global_ubo_layout,
                                                  {&scene->global_descriptor_table}));
 
-    ghi::update_descriptor_tables(instance->device, {
-                                                        {
-                                                            .table = scene->global_descriptor_table,
-                                                            .binding = 0,
-                                                            .array_element = 0,
+    ghi::update_descriptor_tables(context->device, {
+                                                       {
+                                                           .table = scene->global_descriptor_table,
+                                                           .binding = 0,
+                                                           .array_element = 0,
 
-                                                            .buffer = instance->global_ubo,
-                                                            .buffer_offset = 0,
-                                                            .buffer_range = 0,
-                                                        },
-                                                        {
-                                                            .table = scene->global_descriptor_table,
-                                                            .binding = 2,
-                                                            .array_element = 0,
+                                                           .buffer = context->global_ubo,
+                                                           .buffer_offset = 0,
+                                                           .buffer_range = 0,
+                                                       },
+                                                       {
+                                                           .table = scene->global_descriptor_table,
+                                                           .binding = 2,
+                                                           .array_element = 0,
 
-                                                            .buffer = scene->material_ssbo,
-                                                            .buffer_offset = 0,
-                                                            .buffer_range = 0,
-                                                        },
-                                                    });
+                                                           .buffer = scene->material_ssbo,
+                                                           .buffer_offset = 0,
+                                                           .buffer_range = 0,
+                                                       },
+                                                   });
 
     AU_TRY_DISCARD(create_default_geometries(result));
     AU_TRY_DISCARD(create_default_textures_and_materials(result));
@@ -164,21 +167,21 @@ namespace iavis
         });
       }
 
-      ghi::update_descriptor_tables(scene->instance->device, updates);
+      ghi::update_descriptor_tables(scene->context->device, updates);
 
       scene->dirty_textures.clear();
     }
 
     if AU_UNLIKELY (!scene->dirty_materials.empty())
     {
-      const auto ptr = static_cast<MaterialData *>(ghi::map_buffer(scene->instance->device, scene->material_ssbo));
+      const auto ptr = static_cast<MaterialData *>(ghi::map_buffer(scene->context->device, scene->material_ssbo));
 
       for (const auto index : scene->dirty_materials)
       {
         memcpy(ptr + index, &scene->materials[index], sizeof(MaterialData));
       }
 
-      ghi::unmap_buffer(scene->instance->device, scene->material_ssbo);
+      ghi::unmap_buffer(scene->context->device, scene->material_ssbo);
 
       scene->dirty_materials.clear();
     }
@@ -186,91 +189,135 @@ namespace iavis
 
   auto render_scene(Scene &scene) -> void
   {
-    MainPassPushConstantData pc{
-        .model_matrix = glm::mat4(1.0f),
-    };
-
-    const auto cmd = ghi::begin_frame(scene->instance->device);
+    const auto cmd = ghi::begin_frame(scene->context->device);
 
     update_resources(scene);
 
-    const auto ptr = ghi::map_frame_bound_buffer(scene->instance->device, scene->instance->per_frame_ubo);
-    memcpy(ptr, &scene->instance->per_frame_data, sizeof(PerFrameUBO));
-    ghi::unmap_buffer(scene->instance->device, scene->instance->per_frame_ubo);
+    const auto ptr = ghi::map_frame_bound_buffer(scene->context->device, scene->context->per_frame_ubo);
+    memcpy(ptr, &scene->context->per_frame_data, sizeof(PerFrameUBO));
+    ghi::unmap_buffer(scene->context->device, scene->context->per_frame_ubo);
 
     u32 w, h;
-    ghi::get_swapchain_extent(scene->instance->device, w, h);
+    ghi::get_swapchain_extent(scene->context->device, w, h);
     ghi::cmd_set_viewport(cmd, 0, 0, w, h);
     ghi::cmd_set_scissor(cmd, 0, 0, w, h);
 
-    ghi::cmd_begin_pipeline(cmd, scene->instance->main_pass_pipeline);
+    ghi::cmd_begin_pipeline(cmd, scene->context->main_pass_pipeline);
 
-    ghi::cmd_bind_descriptor_table(cmd, 0, scene->instance->main_pass_pipeline, scene->global_descriptor_table, {});
-    ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->instance->main_pass_pipeline,
-                                               scene->instance->per_frame_descriptor_table);
+    ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->main_pass_pipeline, scene->global_descriptor_table, {});
+    ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->main_pass_pipeline,
+                                               scene->context->per_frame_descriptor_table);
 
-    for (const auto &entity : scene->entities)
+    if (!scene->entities.empty())
     {
-      pc.model_matrix = entity.transform_matrix;
-      glm::mat3 nm = glm::transpose(glm::inverse(glm::mat3(entity.transform_matrix)));
-      pc.normal_matrix_col0 = nm[0];
-      pc.normal_matrix_col1 = nm[1];
-      pc.normal_matrix_col2 = nm[2];
-      pc.material_index = static_cast<u32>(entity.material);
-      ghi::cmd_push_constants(cmd, scene->instance->main_pass_pipeline, 0, sizeof(pc), &pc);
+      Vec<usize> sorted_indices;
+      sorted_indices.reserve(scene->entities.size());
+      for (usize i = 0; i < scene->entities.size(); ++i)
+      {
+        if (scene->entities[i].geometry_data != nullptr)
+        {
+          sorted_indices.push_back(i);
+        }
+      }
 
-      const auto &geom = *entity.geometry_data;
-      ghi::cmd_bind_vertex_buffers(cmd, 0, {geom.vertex_buffer}, {0});
-      ghi::cmd_bind_index_buffer(cmd, geom.index_buffer, 0, true);
-      ghi::cmd_draw_indexed(cmd, geom.index_count, 1, 0, 0, 0);
+      if (!sorted_indices.empty())
+      {
+        std::sort(sorted_indices.begin(), sorted_indices.end(),
+                  [&](usize a, usize b) { return scene->entities[a].geometry_data < scene->entities[b].geometry_data; });
+
+        const auto instance_ptr = static_cast<InstanceData *>(
+            ghi::map_frame_bound_buffer(scene->context->device, scene->context->instance_ssbo));
+
+        u32 current_instance_count = 0;
+        u32 first_instance = 0;
+        const GeometryData *current_geometry = scene->entities[sorted_indices[0]].geometry_data;
+
+        for (usize i = 0; i < sorted_indices.size(); ++i)
+        {
+          const auto &entity = scene->entities[sorted_indices[i]];
+
+          if (entity.geometry_data != current_geometry || first_instance + current_instance_count >= MAX_INSTANCES)
+          {
+            ghi::cmd_bind_vertex_buffers(cmd, 0, {current_geometry->vertex_buffer}, {0});
+            ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
+            ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
+
+            first_instance += current_instance_count;
+            current_instance_count = 0;
+            current_geometry = entity.geometry_data;
+          }
+
+          if (first_instance + current_instance_count >= MAX_INSTANCES)
+            break; // Note: We silently drop instances above MAX_INSTANCES
+
+          auto &instance_data = instance_ptr[first_instance + current_instance_count];
+          instance_data.model_matrix = entity.transform_matrix;
+          glm::mat3 nm = entity.normal_matrix;
+          instance_data.normal_matrix_col0 = glm::vec4(nm[0], 0.0f);
+          instance_data.normal_matrix_col1 = glm::vec4(nm[1], 0.0f);
+          instance_data.normal_matrix_col2 = glm::vec4(nm[2], 0.0f);
+          instance_data.material_index = static_cast<u32>(entity.material);
+
+          current_instance_count++;
+        }
+
+        if (current_instance_count > 0)
+        {
+          ghi::cmd_bind_vertex_buffers(cmd, 0, {current_geometry->vertex_buffer}, {0});
+          ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
+          ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
+        }
+
+        ghi::unmap_buffer(scene->context->device, scene->context->instance_ssbo);
+      }
     }
 
-    ghi::cmd_end_pipeline(cmd, scene->instance->main_pass_pipeline);
+    ghi::cmd_end_pipeline(cmd, scene->context->main_pass_pipeline);
 
-    ghi::end_frame(scene->instance->device);
+    ghi::end_frame(scene->context->device);
   }
 
-  auto get_surface_size(Instance &instance) -> Pair<u32, u32>
+  auto get_surface_size(Context &context) -> Pair<u32, u32>
   {
     u32 w, h;
-    ghi::get_swapchain_extent(instance->device, w, h);
+    ghi::get_swapchain_extent(context->device, w, h);
 
     return Pair<u32, u32>{w, h};
   }
 
-  auto set_surface_size(Instance &instance, u32 width, u32 height) -> Result<void>
+  auto set_surface_size(Context &context, u32 width, u32 height) -> Result<void>
   {
-    return ghi::resize_swapchain(instance->device, width, height);
+    return ghi::resize_swapchain(context->device, width, height);
   }
 
-  auto set_background_color(Instance &instance, const Color &color) -> void
+  auto set_background_color(Context &context, const Color &color) -> void
   {
-    ghi::set_clear_color(instance->device, color.r, color.g, color.b, 1.0f);
+    ghi::set_clear_color(context->device, color.r, color.g, color.b, 1.0f);
   }
 
-  auto set_view_matrix(Instance &instance, const glm::mat4 &view_matrix) -> void
+  auto set_view_matrix(Context &context, const glm::mat4 &view_matrix) -> void
   {
-    instance->per_frame_data.view = view_matrix;
+    context->per_frame_data.view = view_matrix;
   }
 
-  auto set_projection_matrix(Instance &instance, const glm::mat4 &projection_matrix) -> void
+  auto set_projection_matrix(Context &context, const glm::mat4 &projection_matrix) -> void
   {
-    ghi::wait_idle(instance->device);
+    ghi::wait_idle(context->device);
 
-    instance->global_data.projection = projection_matrix;
+    context->global_data.projection = projection_matrix;
 
-    const auto ptr = ghi::map_buffer(instance->device, instance->global_ubo);
-    memcpy(ptr, &instance->global_data, sizeof(GlobalDataUBO));
-    ghi::unmap_buffer(instance->device, instance->global_ubo);
+    const auto ptr = ghi::map_buffer(context->device, context->global_ubo);
+    memcpy(ptr, &context->global_data, sizeof(GlobalDataUBO));
+    ghi::unmap_buffer(context->device, context->global_ubo);
   }
 
-  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices)
-      -> Result<Geometry>
+  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>
   {
-    const auto vertex_buffer = AU_TRY(ghi::utils::create_device_local_buffer(
-        scene->instance->device, ghi::EBufferUsage::Vertex, vertices.size_bytes(), vertices.data(), vertices.size_bytes()));
+    const auto vertex_buffer =
+        AU_TRY(ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex,
+                                                      vertices.size_bytes(), vertices.data(), vertices.size_bytes()));
     const auto index_buffer = AU_TRY(ghi::utils::create_device_local_buffer(
-        scene->instance->device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes()));
+        scene->context->device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes()));
 
     const auto result = GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
 
@@ -284,7 +331,7 @@ namespace iavis
     if (scene->textures.size() >= MAX_TEXTURES)
       return fail("max texture count reached");
 
-    const auto image = AU_TRY(ghi::utils::create_image_from_file(scene->instance->device, path.c_str()));
+    const auto image = AU_TRY(ghi::utils::create_image_from_file(scene->context->device, path.c_str()));
     const u32 index = static_cast<u32>(scene->textures.size());
     scene->textures.push_back(image);
     scene->dirty_textures.push_back(index);
@@ -316,7 +363,7 @@ namespace iavis
     if (scene->textures.size() >= MAX_TEXTURES)
       return fail("max texture count reached");
 
-    const auto image = AU_TRY(ghi::utils::create_image_from_rgba(scene->instance->device, width, height, data.data()));
+    const auto image = AU_TRY(ghi::utils::create_image_from_rgba(scene->context->device, width, height, data.data()));
     const u32 index = static_cast<u32>(scene->textures.size());
     scene->textures.push_back(image);
     scene->dirty_textures.push_back(index);
@@ -330,7 +377,7 @@ namespace iavis
 
     auto result = MaterialData();
 
-    result.diffuse_texture = static_cast<u32>(diffuse);
+    result.diffuse_index = static_cast<u32>(diffuse);
     result.diffuse_color = color.pack_to_u32();
 
     const u32 index = static_cast<u32>(scene->materials.size());
@@ -345,6 +392,8 @@ namespace iavis
     EntityData result;
     result.geometry_data = &scene->geometries[static_cast<usize>(geometry)];
     result.material = material;
+    result.transform_matrix = glm::mat4(1.0f);
+    result.normal_matrix = glm::mat3(1.0f);
 
     scene->entities.push_back(result);
 
@@ -357,8 +406,9 @@ namespace iavis
     auto &entities = scene->entities;
     if (index < entities.size())
     {
-      entities[index] = entities.back();
-      entities.pop_back();
+      // Instead of swap-and-pop which invalidates handles, we just set geometry_data to nullptr
+      // This is a simple sparse-array approach that preserves other entity indices.
+      entities[index].geometry_data = nullptr;
     }
   }
 
@@ -366,6 +416,7 @@ namespace iavis
   {
     const auto index = static_cast<usize>(entity);
     scene->entities[index].transform_matrix = transform_matrix;
+    scene->entities[index].normal_matrix = glm::transpose(glm::inverse(glm::mat3(transform_matrix)));
   }
 } // namespace iavis
 
@@ -524,7 +575,7 @@ namespace iavis
     scene->dirty_textures.push_back(0);
 
     u8 black_pixel[4] = {0, 0, 0, 255};
-    const auto blank_image = AU_TRY(ghi::utils::create_image_from_rgba(scene->instance->device, 1, 1, black_pixel));
+    const auto blank_image = AU_TRY(ghi::utils::create_image_from_rgba(scene->context->device, 1, 1, black_pixel));
     scene->textures.push_back(blank_image);
     scene->dirty_textures.push_back(1);
 
@@ -532,7 +583,7 @@ namespace iavis
     scene->dirty_materials.push_back(0);
 
     MaterialData blank_material{};
-    blank_material.diffuse_texture = 1;
+    blank_material.diffuse_index = 1;
     blank_material.diffuse_color = Color::black().pack_to_u32();
     scene->materials.push_back(blank_material);
     scene->dirty_materials.push_back(1);
@@ -552,6 +603,7 @@ layout(location = 1) in vec4 in_normal_v;
 layout(location = 0) out vec3 out_frag_pos;
 layout(location = 1) out vec3 out_normal;
 layout(location = 2) out vec2 out_uv;
+layout(location = 3) out flat uint out_material_index;
 
 layout(set = 0, binding = 0) uniform GlobalDataUBO_T {
     mat4 projection;
@@ -561,17 +613,27 @@ layout(set = 1, binding = 0) uniform PerFrameUBO_T {
     mat4 view;
 } per_frame_data;
 
-layout(push_constant, std430) uniform PushConstants {
+struct InstanceData {
     mat4 model_matrix;
-    mat3 normal_matrix;
+    vec4 normal_matrix_col0;
+    vec4 normal_matrix_col1;
+    vec4 normal_matrix_col2;
     uint material_index;
-} pc;
+    uint _pad0[3];
+};
+
+layout(set = 1, binding = 1) readonly buffer InstanceDataBuffer {
+    InstanceData instances[];
+};
 
 void main() {
-   vec4 world_pos = pc.model_matrix * vec4(in_position_u.xyz, 1.0);
+   InstanceData context = instances[gl_InstanceIndex];
+   vec4 world_pos = context.model_matrix * vec4(in_position_u.xyz, 1.0);
    out_frag_pos = world_pos.xyz;
-   out_normal = pc.normal_matrix * in_normal_v.xyz;
+   mat3 normal_matrix = mat3(context.normal_matrix_col0.xyz, context.normal_matrix_col1.xyz, context.normal_matrix_col2.xyz);
+   out_normal = normal_matrix * in_normal_v.xyz;
    out_uv = vec2(in_position_u.w, in_normal_v.w);
+   out_material_index = context.material_index;
    gl_Position = global_data.projection * per_frame_data.view * world_pos;
 }
 )";
@@ -583,6 +645,7 @@ void main() {
 layout(location = 0) in vec3 in_frag_pos;
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;
+layout(location = 3) in flat uint in_material_index;
 
 layout(location = 0) out vec4 out_color;
 
@@ -612,12 +675,6 @@ layout(set = 0, binding = 2) readonly buffer MaterialStorageBuffer {
     Material materials[];
 };
 
-layout(push_constant, std430) uniform PushConstants {
-    mat4 model_matrix;
-    mat3 normal_matrix;
-    uint material_index;
-} pc;
-
 vec3 unpack_color(uint packed) {
     return vec3(
         float((packed >> 16) & 0xFF) / 255.0,
@@ -627,13 +684,14 @@ vec3 unpack_color(uint packed) {
 }
 
 void main() {
-    out_color = texture(global_textures[materials[pc.material_index].diffuse_index], in_uv);
+    vec4 tex_color = texture(global_textures[nonuniformEXT(materials[in_material_index].diffuse_index)], in_uv);
+    out_color = tex_color * vec4(unpack_color(materials[in_material_index].diffuse_color), 1.0);
 }
 )";
 
-  auto create_pipelines(Instance &instance) -> Result<void>
+  auto create_pipelines(Context &context) -> Result<void>
   {
-    AU_TRY_DISCARD(ghi::create_buffers(instance->device,
+    AU_TRY_DISCARD(ghi::create_buffers(context->device,
                                        {
                                            ghi::BufferDesc{
                                                .size_bytes = sizeof(GlobalDataUBO),
@@ -645,10 +703,15 @@ void main() {
                                                .usage = ghi::EBufferUsage::FrameBoundUniform,
                                                .cpu_visible = true,
                                            },
+                                           ghi::BufferDesc{
+                                               .size_bytes = sizeof(InstanceData) * MAX_INSTANCES,
+                                               .usage = ghi::EBufferUsage::FrameBoundStorage,
+                                               .cpu_visible = true,
+                                           },
                                        },
-                                       {&instance->global_ubo, &instance->per_frame_ubo}));
+                                       {&context->global_ubo, &context->per_frame_ubo, &context->instance_ssbo}));
 
-    AU_TRY_DISCARD(ghi::create_binding_layouts(instance->device,
+    AU_TRY_DISCARD(ghi::create_binding_layouts(context->device,
                                                {
                                                    {
                                                        ghi::BindingLayoutEntry{
@@ -677,27 +740,33 @@ void main() {
                                                            .visibility = ghi::EShaderStage::Vertex,
                                                            .type = ghi::EDescriptorType::UniformBuffer,
                                                        },
+                                                       ghi::BindingLayoutEntry{
+                                                           .binding = 1,
+                                                           .count = 1,
+                                                           .visibility = ghi::EShaderStage::Vertex,
+                                                           .type = ghi::EDescriptorType::StorageBuffer,
+                                                       },
                                                    },
                                                },
-                                               {&instance->global_ubo_layout, &instance->per_frame_ubo_layout}));
+                                               {&context->global_ubo_layout, &context->per_frame_ubo_layout}));
 
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(instance->device, true, instance->per_frame_ubo_layout,
-                                                 {&instance->per_frame_descriptor_table}));
+    AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, true, context->per_frame_ubo_layout,
+                                                 {&context->per_frame_descriptor_table}));
 
     const auto main_pass_vertex_shader = AU_TRY(
-        ghi::utils::create_shader_from_glsl(instance->device, MAIN_PASS_VERTEX_SHADER, ghi::EShaderStage::Vertex));
+        ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_VERTEX_SHADER, ghi::EShaderStage::Vertex));
     const auto main_pass_fragment_shader = AU_TRY(
-        ghi::utils::create_shader_from_glsl(instance->device, MAIN_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
+        ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
 
-    instance->main_pass_pipeline = AU_TRY(ghi::create_graphics_pipeline(
-        instance->device,
+    context->main_pass_pipeline = AU_TRY(ghi::create_graphics_pipeline(
+        context->device,
         {
             .vertex_shader = main_pass_vertex_shader,
             .fragment_shader = main_pass_fragment_shader,
 
             .cull_mode = ghi::ECullMode::Back,
 
-            .binding_layouts = {instance->global_ubo_layout, instance->per_frame_ubo_layout},
+            .binding_layouts = {context->global_ubo_layout, context->per_frame_ubo_layout},
             .vertex_bindings =
                 {
                     {
@@ -714,30 +783,30 @@ void main() {
                      .format = ghi::EFormat::R32G32B32A32Float,
                      .offset = sizeof(glm::vec4)},
                 },
-            .push_constant_ranges =
-                {
-                    {
-                        .offset = 0,
-                        .size = sizeof(MainPassPushConstantData),
-                        .stages = static_cast<ghi::EShaderStage>(static_cast<u32>(ghi::EShaderStage::Vertex) |
-                                                                 static_cast<u32>(ghi::EShaderStage::Fragment)),
-                    },
-                },
         }));
 
-    ghi::destroy_shaders(instance->device, {main_pass_vertex_shader, main_pass_fragment_shader});
+    ghi::destroy_shaders(context->device, {main_pass_vertex_shader, main_pass_fragment_shader});
 
-    ghi::update_descriptor_tables(instance->device, {
-                                                        {
-                                                            .table = instance->per_frame_descriptor_table,
-                                                            .binding = 0,
-                                                            .array_element = 0,
+    ghi::update_descriptor_tables(context->device, {
+                                                       {
+                                                           .table = context->per_frame_descriptor_table,
+                                                           .binding = 0,
+                                                           .array_element = 0,
 
-                                                            .buffer = instance->per_frame_ubo,
-                                                            .buffer_offset = 0,
-                                                            .buffer_range = 0,
-                                                        },
-                                                    });
+                                                           .buffer = context->per_frame_ubo,
+                                                           .buffer_offset = 0,
+                                                           .buffer_range = 0,
+                                                       },
+                                                       {
+                                                           .table = context->per_frame_descriptor_table,
+                                                           .binding = 1,
+                                                           .array_element = 0,
+
+                                                           .buffer = context->instance_ssbo,
+                                                           .buffer_offset = 0,
+                                                           .buffer_range = 0,
+                                                       },
+                                                   });
 
     return {};
   }

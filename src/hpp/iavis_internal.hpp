@@ -31,6 +31,7 @@ namespace iavis
 {
   constexpr u32 MAX_TEXTURES = 1000;
   constexpr u32 MAX_MATERIALS = 1000;
+  constexpr u32 MAX_INSTANCES = 100000;
 
   struct GeometryData
   {
@@ -41,8 +42,8 @@ namespace iavis
 
   struct MaterialData
   {
-    u32 diffuse_texture{};
-    u32 specular_texture{};
+    u32 diffuse_index{};
+    u32 specular_index{};
     u32 ambient_color{};
     u32 diffuse_color{};
     u32 specular_color{};
@@ -63,9 +64,20 @@ namespace iavis
 
   struct EntityData
   {
-    const GeometryData *geometry_data;
+    const GeometryData *geometry_data{nullptr};
     Material material;
     glm::mat4 transform_matrix{1.0f};
+    glm::mat3 normal_matrix{1.0f};
+  };
+
+  struct InstanceData
+  {
+    glm::mat4 model_matrix;
+    glm::vec4 normal_matrix_col0;
+    glm::vec4 normal_matrix_col1;
+    glm::vec4 normal_matrix_col2;
+    u32 material_index;
+    u32 _pad0[3];
   };
 
   struct MainPassPushConstantData
@@ -92,7 +104,7 @@ namespace iavis
 
   struct Scene_T
   {
-    Instance_T *instance;
+    Context_T *context;
 
     Geometry quad_geometry;
     Geometry cube_geometry;
@@ -113,7 +125,7 @@ namespace iavis
     Vec<u32> dirty_materials;
   };
 
-  struct Instance_T
+  struct Context_T
   {
     ghi::Device device;
 
@@ -122,6 +134,7 @@ namespace iavis
 
     ghi::Buffer global_ubo;
     ghi::Buffer per_frame_ubo;
+    ghi::Buffer instance_ssbo;
     ghi::BindingLayout global_ubo_layout;
     ghi::BindingLayout per_frame_ubo_layout;
     ghi::DescriptorTable per_frame_descriptor_table;
