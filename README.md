@@ -20,7 +20,18 @@ IAVis is a Vulkan-based real-time visualization library for scientific applicati
 - **Instanced Rendering:** Render thousands of identical objects with minimal CPU overhead.
 - **Built-in Primitives:** Ready-to-use geometry including cubes, spheres, cylinders, and quads.
 - **Material & Texture System:** Support for custom textures and materials.
+- **Blinn-Phong Lighting:** Support for dynamic point lights with Blinn-Phong shading.
 - **Windowing-Agnostic:** Easily integrates with windowing libraries like SDL3 or GLFW via surface creation callbacks.
+
+## Examples
+
+The repository includes several examples demonstrating different features of the library:
+
+- **`unlit-cube`**: A simple example showing how to render an unlit rotating cube.
+- **`lights`**: Demonstrates the Blinn-Phong lighting system with dynamic point lights.
+- **`off-screen`**: Shows how to render a scene off-screen and save the output to an image file.
+
+You can find the source code for these examples in the `examples/` directory.
 
 ## Quick start (CMake)
 
@@ -100,4 +111,4 @@ int main(int argc, char *argv[]) {
 
 ## License
 
-Copyright © 2026 I-A-S. Licensed under the [Apache License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0).
+Copyright © 2026 IASoft PVT LTD. Licensed under the [Apache License, Version 2.0](http://www.apache.org/licenses/LICENSE-2.0).

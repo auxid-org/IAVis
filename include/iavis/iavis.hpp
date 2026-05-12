@@ -1,5 +1,7 @@
 // IAVis: IA Real-Time Visualization Library
-// Copyright (C) 2026 IAS (ias@iasoft.dev)
+//
+// Copyright (C) 2026 I-A-S (ias@iasoft.dev)
+// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -22,53 +24,233 @@ namespace iavis
   using Context = Box<Context_T, Deleter_Context_T<HeapAllocator>>;
   using Scene = Box<Scene_T, Deleter_Scene_T<HeapAllocator>>;
 
+  /*
+   * @brief Creates a rendering context from the supplied creation parameters.
+   * @param create_info Configuration for the context (surface, debug mode, callbacks).
+   * @return The new context on success, or an error result on failure.
+   */
   auto create_context(const ContextCreateInfo &create_info) -> Result<Context>;
+
+  /*
+   * @brief Creates a scene owned by the given context.
+   * @param context Context that will own GPU resources for the scene.
+   * @return The new scene on success, or an error result on failure.
+   */
   auto create_scene(Context &context) -> Result<Scene>;
 
+  /*
+   * @brief Renders the current frame for the given scene.
+   * @param scene Scene to draw.
+   * @return Nothing.
+   */
   auto render_scene(Scene &scene) -> void;
 
+  /*
+   * @brief Returns the drawable surface width and height for the context.
+   * @param context Active rendering context.
+   * @return Pair of surface width and height in pixels.
+   */
   auto get_surface_size(Context &context) -> Pair<u32, u32>;
+
+  /*
+   * @brief Resizes the rendering surface to the requested dimensions.
+   * @param context Context whose surface should be resized.
+   * @param width New surface width in pixels.
+   * @param height New surface height in pixels.
+   * @return Success or an error result if resizing fails.
+   */
   auto set_surface_size(Context &context, u32 width, u32 height) -> Result<void>;
 
+  /*
+   * @brief Copies the current swapchain/backbuffer image into a CPU buffer (e.g. for readback).
+   * @param context Context whose backbuffer is read.
+   * @param out_data Destination span; must be large enough for the surface format and dimensions.
+   * @return Success or an error result if the copy fails.
+   */
+  auto copy_backbuffer_to_cpu(Context &context, Span<u8> out_data) -> Result<void>;
+
+  /*
+   * @brief Sets the clear / background color used before drawing each frame.
+   * @param context Active rendering context.
+   * @param color RGB clear color.
+   * @return Nothing.
+   */
   auto set_background_color(Context &context, const Color &color) -> void;
+
+  /*
+   * @brief Sets the view matrix used for rendering (camera transform).
+   * @param context Active rendering context.
+   * @param view_matrix 4x4 view matrix.
+   * @return Nothing.
+   */
   auto set_view_matrix(Context &context, const glm::mat4 &view_matrix) -> void;
+
+  /*
+   * @brief Sets the projection matrix used for rendering.
+   * @param context Active rendering context.
+   * @param projection_matrix 4x4 projection matrix.
+   * @return Nothing.
+   */
   auto set_projection_matrix(Context &context, const glm::mat4 &projection_matrix) -> void;
 
-  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>;
+  /*
+   * @brief Sets a light in the scene.
+   * @param context Active rendering context.
+   * @param index Light index (0 to 3).
+   * @param position Position of the light in world space.
+   * @param ambient Ambient color/intensity of the light.
+   * @param diffuse Diffuse color/intensity of the light.
+   * @param specular Specular color/intensity of the light.
+   * @return Nothing.
+   */
+  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &ambient, const glm::vec3 &diffuse, const glm::vec3 &specular) -> void;
+
+  /*
+   * @brief Sets the active light count.
+   * @param context Active rendering context.
+   * @param count Number of active lights.
+   * @return Nothing.
+   */
+  auto set_light_count(Context &context, u32 count) -> void;
+
+  /*
+   * @brief Uploads indexed triangle geometry to GPU resources in the scene.
+   * @param scene Scene that will own the geometry.
+   * @param vertices Vertex buffer data.
+   * @param indices Index buffer (triangle list).
+   * @return Handle to the created geometry on success, or an error result on failure.
+   */
+  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices)
+      -> Result<Geometry>;
+
+  /*
+   * @brief Returns the built-in quad mesh for the scene (cached per scene).
+   * @param scene Scene that owns or caches primitive geometry.
+   * @return Geometry handle for a unit quad.
+   */
   auto get_quad_geometry(Scene &scene) -> Geometry;
+
+  /*
+   * @brief Returns the built-in cube mesh for the scene (cached per scene).
+   * @param scene Scene that owns or caches primitive geometry.
+   * @return Geometry handle for a cube.
+   */
   auto get_cube_geometry(Scene &scene) -> Geometry;
+
+  /*
+   * @brief Returns the built-in sphere mesh for the scene (cached per scene).
+   * @param scene Scene that owns or caches primitive geometry.
+   * @return Geometry handle for a sphere.
+   */
   auto get_sphere_geometry(Scene &scene) -> Geometry;
+
+  /*
+   * @brief Returns the built-in cylinder mesh for the scene (cached per scene).
+   * @param scene Scene that owns or caches primitive geometry.
+   * @return Geometry handle for a cylinder.
+   */
   auto get_cylinder_geometry(Scene &scene) -> Geometry;
 
-  auto create_texture(Scene &scene, u32 width, u32 height, Span<const u8> data) -> Result<Texture>;
-  auto create_texture_from_file(Scene &scene, const String &path) -> Result<Texture>;
+  /*
+   * @brief Creates a texture from raw RGBA8 (or format implied by implementation) pixel data.
+   * @param scene Scene that will own the texture.
+   * @param width Texture width in texels.
+   * @param height Texture height in texels.
+   * @param data Pixel bytes; size must match width, height, and format.
+   * @param generate_mipmaps Whether to generate mipmaps for the texture.
+   * @return Handle to the created texture on success, or an error result on failure.
+   */
+  auto create_texture(Scene &scene, u32 width, u32 height, Span<const u8> data, bool generate_mipmaps = true) -> Result<Texture>;
+
+  /*
+   * @brief Loads a texture from an image file on disk.
+   * @param scene Scene that will own the texture.
+   * @param path Filesystem path to the image file.
+   * @param generate_mipmaps Whether to generate mipmaps for the texture.
+   * @return Handle to the loaded texture on success, or an error result on failure.
+   */
+  auto create_texture_from_file(Scene &scene, const String &path, bool generate_mipmaps = true) -> Result<Texture>;
+
+  /*
+   * @brief Returns the library default texture handle for the scene.
+   * @param scene Scene used to resolve cached built-in resources.
+   * @return Default texture handle.
+   */
   inline auto get_default_texture(Scene &scene) -> Texture;
+
+  /*
+   * @brief Returns the blank / neutral texture handle for the scene.
+   * @param scene Scene used to resolve cached built-in resources.
+   * @return Blank texture handle.
+   */
   inline auto get_blank_texture(Scene &scene) -> Texture;
 
-  auto create_material(Scene &scene, Texture diffuse, const Color &color = Color::white()) -> Result<Material>;
+  /*
+   * @brief Creates a material combining a diffuse texture and tint color.
+   * @param scene Scene that will own the material.
+   * @param diffuse Diffuse texture to sample.
+   * @param color Optional tint multiplied with the texture (defaults to white).
+   * @return Handle to the created material on success, or an error result on failure.
+   */
+  auto create_material(Scene &scene, Texture diffuse, const Color &color = Color::white())
+      -> Result<Material>;
+
+  /*
+   * @brief Returns the library default material handle for the scene.
+   * @param scene Scene used to resolve cached built-in resources.
+   * @return Default material handle.
+   */
   inline auto get_default_material(Scene &scene) -> Material;
+
+  /*
+   * @brief Returns the blank / neutral material handle for the scene.
+   * @param scene Scene used to resolve cached built-in resources.
+   * @return Blank material handle.
+   */
   inline auto get_blank_material(Scene &scene) -> Material;
 
+  /*
+   * @brief Adds a drawable entity with the given mesh and material.
+   * @param scene Scene that will own the entity.
+   * @param geometry Geometry to draw.
+   * @param material Material to apply when drawing.
+   * @return Entity handle on success, or an error result on failure.
+   */
   auto add_entity(Scene &scene, Geometry geometry, Material material) -> Result<Entity>;
+
+  /*
+   * @brief Removes an entity from the scene and releases associated resources as applicable.
+   * @param scene Scene that owns the entity.
+   * @param entity Entity to remove.
+   * @return Nothing.
+   */
   auto remove_entity(Scene &scene, Entity entity) -> void;
+
+  /*
+   * @brief Sets the world transform matrix for an entity.
+   * @param scene Scene that owns the entity.
+   * @param entity Entity whose transform is updated.
+   * @param transform_matrix 4x4 model matrix (world transform).
+   * @return Nothing.
+   */
   auto set_entity_transform(Scene &scene, Entity entity, const glm::mat4 &transform_matrix) -> void;
 
-  auto get_default_texture(Scene &scene) -> Texture
+  inline auto get_default_texture(Scene &scene) -> Texture
   {
     return DEFAULT_TEXTURE;
   }
 
-  auto get_blank_texture(Scene &scene) -> Texture
+  inline auto get_blank_texture(Scene &scene) -> Texture
   {
     return BLANK_TEXTURE;
   }
 
-  auto get_default_material(Scene &scene) -> Material
+  inline auto get_default_material(Scene &scene) -> Material
   {
     return DEFAULT_MATERIAL;
   }
 
-  auto get_blank_material(Scene &scene) -> Material
+  inline auto get_blank_material(Scene &scene) -> Material
   {
     return BLANK_MATERIAL;
   }

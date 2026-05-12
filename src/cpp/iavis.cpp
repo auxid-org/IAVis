@@ -1,5 +1,7 @@
 // IAVis: IA Real-Time Visualization Library
-// Copyright (C) 2026 IAS (ias@iasoft.dev)
+//
+// Copyright (C) 2026 I-A-S (ias@iasoft.dev)
+// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -36,13 +38,13 @@ namespace iavis
     auto result = Box<Context_T, Deleter_Context_T<HeapAllocator>>(context, Deleter_Context_T<HeapAllocator>());
 
     AU_TRY_VAR(device, ghi::create_device({
-        .app_name = "IAVis",
-        .validation_enabled = create_info.debug_mode,
-        .surface_width = create_info.surface_width,
-        .surface_height = create_info.surface_height,
-        .surface_creation_callback = create_info.surface_creation_callback,
-        .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
-    }));
+                           .app_name = "IAVis",
+                           .validation_enabled = create_info.debug_mode,
+                           .surface_width = create_info.surface_width,
+                           .surface_height = create_info.surface_height,
+                           .surface_creation_callback = create_info.surface_creation_callback,
+                           .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
+                       }));
     context->device = device;
 
     AU_TRY_DISCARD(ghi::utils::initialize(context->device));
@@ -223,8 +225,9 @@ namespace iavis
 
       if (!sorted_indices.empty())
       {
-        std::sort(sorted_indices.begin(), sorted_indices.end(),
-                  [&](usize a, usize b) { return scene->entities[a].geometry_data < scene->entities[b].geometry_data; });
+        std::sort(sorted_indices.begin(), sorted_indices.end(), [&](usize a, usize b) {
+          return scene->entities[a].geometry_data < scene->entities[b].geometry_data;
+        });
 
         const auto instance_ptr = static_cast<InstanceData *>(
             ghi::map_frame_bound_buffer(scene->context->device, scene->context->instance_ssbo));
@@ -291,6 +294,11 @@ namespace iavis
     return ghi::resize_swapchain(context->device, width, height);
   }
 
+  auto copy_backbuffer_to_cpu(Context &context, Span<u8> out_data) -> Result<void>
+  {
+    return ghi::copy_backbuffer_to_cpu(context->device, out_data);
+  }
+
   auto set_background_color(Context &context, const Color &color) -> void
   {
     ghi::set_clear_color(context->device, color.r, color.g, color.b, 1.0f);
@@ -305,10 +313,40 @@ namespace iavis
   {
     ghi::wait_idle(context->device);
 
-    context->global_data.projection = projection_matrix;
+    context->per_scene_data.projection = projection_matrix;
 
     const auto ptr = ghi::map_buffer(context->device, context->global_ubo);
-    memcpy(ptr, &context->global_data, sizeof(GlobalDataUBO));
+    memcpy(ptr, &context->per_scene_data, sizeof(PerSceneDataUBO));
+    ghi::unmap_buffer(context->device, context->global_ubo);
+  }
+
+  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &ambient,
+                 const glm::vec3 &diffuse, const glm::vec3 &specular) -> void
+  {
+    if (index >= 4)
+      return;
+    ghi::wait_idle(context->device);
+
+    context->per_scene_data.lights[index].position = position;
+    context->per_scene_data.lights[index].ambient = ambient;
+    context->per_scene_data.lights[index].diffuse = diffuse;
+    context->per_scene_data.lights[index].specular = specular;
+
+    const auto ptr = ghi::map_buffer(context->device, context->global_ubo);
+    memcpy(ptr, &context->per_scene_data, sizeof(PerSceneDataUBO));
+    ghi::unmap_buffer(context->device, context->global_ubo);
+  }
+
+  auto set_light_count(Context &context, u32 count) -> void
+  {
+    if (count > 4)
+      count = 4;
+    ghi::wait_idle(context->device);
+
+    context->per_scene_data.light_count = count;
+
+    const auto ptr = ghi::map_buffer(context->device, context->global_ubo);
+    memcpy(ptr, &context->per_scene_data, sizeof(PerSceneDataUBO));
     ghi::unmap_buffer(context->device, context->global_ubo);
   }
 
@@ -317,8 +355,9 @@ namespace iavis
     AU_TRY_VAR(vertex_buffer,
                ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex,
                                                       vertices.size_bytes(), vertices.data(), vertices.size_bytes()));
-    AU_TRY_VAR(index_buffer, ghi::utils::create_device_local_buffer(
-        scene->context->device, ghi::EBufferUsage::Index, indices.size_bytes(), indices.data(), indices.size_bytes()));
+    AU_TRY_VAR(index_buffer,
+               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Index,
+                                                      indices.size_bytes(), indices.data(), indices.size_bytes()));
 
     const auto result = GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
 
@@ -327,12 +366,13 @@ namespace iavis
     return static_cast<Geometry>(scene->geometries.size() - 1);
   }
 
-  auto create_texture_from_file(Scene &scene, const String &path) -> Result<Texture>
+  auto create_texture_from_file(Scene &scene, const String &path, bool generate_mipmaps) -> Result<Texture>
   {
     if (scene->textures.size() >= MAX_TEXTURES)
       return fail("max texture count reached");
 
-    AU_TRY_VAR(image, ghi::utils::create_image_from_file(scene->context->device, path.c_str()));
+    AU_TRY_VAR(image, ghi::utils::create_image_from_file(scene->context->device, path.c_str(),
+                                                         ghi::EFormat::R8G8B8A8Srgb, generate_mipmaps));
     const u32 index = static_cast<u32>(scene->textures.size());
     scene->textures.push_back(image);
     scene->dirty_textures.push_back(index);
@@ -359,12 +399,14 @@ namespace iavis
     return scene->cylinder_geometry;
   }
 
-  auto create_texture(Scene &scene, u32 width, u32 height, Span<const u8> data) -> Result<Texture>
+  auto create_texture(Scene &scene, u32 width, u32 height, Span<const u8> data, bool generate_mipmaps)
+      -> Result<Texture>
   {
     if (scene->textures.size() >= MAX_TEXTURES)
       return fail("max texture count reached");
 
-    AU_TRY_VAR(image, ghi::utils::create_image_from_rgba(scene->context->device, width, height, data.data()));
+    AU_TRY_VAR(image, ghi::utils::create_image_from_rgba(scene->context->device, width, height, data.data(),
+                                                         ghi::EFormat::R8G8B8A8Srgb, generate_mipmaps));
     const u32 index = static_cast<u32>(scene->textures.size());
     scene->textures.push_back(image);
     scene->dirty_textures.push_back(index);
@@ -609,10 +651,25 @@ layout(location = 0) out vec3 out_frag_pos;
 layout(location = 1) out vec3 out_normal;
 layout(location = 2) out vec2 out_uv;
 layout(location = 3) out flat uint out_material_index;
+layout(location = 4) out vec3 out_view_pos;
 
-layout(set = 0, binding = 0) uniform GlobalDataUBO_T {
+struct LightData {
+    vec3 position;
+    float _pad0;
+    vec3 ambient;
+    float _pad1;
+    vec3 diffuse;
+    float _pad2;
+    vec3 specular;
+    float _pad3;
+};
+
+layout(set = 0, binding = 0) uniform PerSceneDataUBO_T {
     mat4 projection;
-} global_data;
+    LightData lights[4];
+    uint light_count;
+    uint _pad[3];
+} per_scene_data;
 
 layout(set = 1, binding = 0) uniform PerFrameUBO_T {
     mat4 view;
@@ -639,7 +696,8 @@ void main() {
    out_normal = normal_matrix * in_normal_v.xyz;
    out_uv = vec2(in_position_u.w, in_normal_v.w);
    out_material_index = context.material_index;
-   gl_Position = global_data.projection * per_frame_data.view * world_pos;
+   out_view_pos = (inverse(per_frame_data.view) * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+   gl_Position = per_scene_data.projection * per_frame_data.view * world_pos;
 }
 )";
 
@@ -651,6 +709,7 @@ layout(location = 0) in vec3 in_frag_pos;
 layout(location = 1) in vec3 in_normal;
 layout(location = 2) in vec2 in_uv;
 layout(location = 3) in flat uint in_material_index;
+layout(location = 4) in vec3 in_view_pos;
 
 layout(location = 0) out vec4 out_color;
 
@@ -663,16 +722,23 @@ struct Material {
     float shininess;
 };
 
-//layout(set = 2, binding = 0) uniform LightUBO {
-//    vec3 position;
-//    float _pad0;
-//    vec3 ambient;
-//    float _pad1;
-//    vec3 diffuse;
-//    float _pad2;
-//    vec3 specular;
-//    float _pad3;
-//} light;
+struct LightData {
+    vec3 position;
+    float _pad0;
+    vec3 ambient;
+    float _pad1;
+    vec3 diffuse;
+    float _pad2;
+    vec3 specular;
+    float _pad3;
+};
+
+layout(set = 0, binding = 0) uniform PerSceneDataUBO_T {
+    mat4 projection;
+    LightData lights[4];
+    uint light_count;
+    uint _pad[3];
+} per_scene_data;
 
 layout(set = 0, binding = 1) uniform sampler2D global_textures[];
 
@@ -690,7 +756,40 @@ vec3 unpack_color(uint packed) {
 
 void main() {
     vec4 tex_color = texture(global_textures[nonuniformEXT(materials[in_material_index].diffuse_index)], in_uv);
-    out_color = tex_color * vec4(unpack_color(materials[in_material_index].diffuse_color), 1.0);
+    vec3 base_color = unpack_color(materials[in_material_index].diffuse_color) * tex_color.rgb;
+    
+    vec3 normal = normalize(in_normal);
+    vec3 view_dir = normalize(in_view_pos - in_frag_pos);
+    
+    vec3 final_color = vec3(0.0);
+    float shininess = materials[in_material_index].shininess > 0.0 ? materials[in_material_index].shininess : 32.0;
+    vec3 spec_color = unpack_color(materials[in_material_index].specular_color);
+    if (spec_color.x == 0.0 && spec_color.y == 0.0 && spec_color.z == 0.0) spec_color = vec3(1.0); // Default to white specular if not set
+    
+    if (per_scene_data.light_count == 0) {
+        final_color = base_color;
+    } else {
+        for (uint i = 0; i < per_scene_data.light_count; ++i) {
+            LightData light = per_scene_data.lights[i];
+            
+            // Ambient
+            vec3 ambient = light.ambient * base_color;
+            
+            // Diffuse
+            vec3 light_dir = normalize(light.position - in_frag_pos);
+            float diff = max(dot(normal, light_dir), 0.0);
+            vec3 diffuse = light.diffuse * diff * base_color;
+            
+            // Specular
+            vec3 halfway_dir = normalize(light_dir + view_dir);
+            float spec = pow(max(dot(normal, halfway_dir), 0.0), shininess);
+            vec3 specular = light.specular * spec * spec_color;
+            
+            final_color += ambient + diffuse + specular;
+        }
+    }
+    
+    out_color = vec4(final_color, tex_color.a);
 }
 )";
 
@@ -699,7 +798,7 @@ void main() {
     AU_TRY_DISCARD(ghi::create_buffers(context->device,
                                        {
                                            ghi::BufferDesc{
-                                               .size_bytes = sizeof(GlobalDataUBO),
+                                               .size_bytes = sizeof(PerSceneDataUBO),
                                                .usage = ghi::EBufferUsage::StaticUniform,
                                                .cpu_visible = true,
                                            },
@@ -716,79 +815,83 @@ void main() {
                                        },
                                        {&context->global_ubo, &context->per_frame_ubo, &context->instance_ssbo}));
 
-    AU_TRY_DISCARD(ghi::create_binding_layouts(context->device,
-                                               {
-                                                   {
-                                                       ghi::BindingLayoutEntry{
-                                                           .binding = 0,
-                                                           .count = 1,
-                                                           .visibility = ghi::EShaderStage::Vertex,
-                                                           .type = ghi::EDescriptorType::UniformBuffer,
-                                                       },
-                                                       ghi::BindingLayoutEntry{
-                                                           .binding = 1,
-                                                           .count = MAX_TEXTURES,
-                                                           .visibility = ghi::EShaderStage::Fragment,
-                                                           .type = ghi::EDescriptorType::CombinedImageSampler,
-                                                       },
-                                                       ghi::BindingLayoutEntry{
-                                                           .binding = 2,
-                                                           .count = 1,
-                                                           .visibility = ghi::EShaderStage::Fragment,
-                                                           .type = ghi::EDescriptorType::StorageBuffer,
-                                                       },
-                                                   },
-                                                   {
-                                                       ghi::BindingLayoutEntry{
-                                                           .binding = 0,
-                                                           .count = 1,
-                                                           .visibility = ghi::EShaderStage::Vertex,
-                                                           .type = ghi::EDescriptorType::UniformBuffer,
-                                                       },
-                                                       ghi::BindingLayoutEntry{
-                                                           .binding = 1,
-                                                           .count = 1,
-                                                           .visibility = ghi::EShaderStage::Vertex,
-                                                           .type = ghi::EDescriptorType::StorageBuffer,
-                                                       },
-                                                   },
-                                               },
-                                               {&context->global_ubo_layout, &context->per_frame_ubo_layout}));
+    AU_TRY_DISCARD(ghi::create_binding_layouts(
+        context->device,
+        {
+            {
+                ghi::BindingLayoutEntry{
+                    .binding = 0,
+                    .count = 1,
+                    .visibility = static_cast<ghi::EShaderStage>(static_cast<u32>(ghi::EShaderStage::Vertex) |
+                                                                 static_cast<u32>(ghi::EShaderStage::Fragment)),
+                    .type = ghi::EDescriptorType::UniformBuffer,
+                },
+                ghi::BindingLayoutEntry{
+                    .binding = 1,
+                    .count = MAX_TEXTURES,
+                    .visibility = ghi::EShaderStage::Fragment,
+                    .type = ghi::EDescriptorType::CombinedImageSampler,
+                },
+                ghi::BindingLayoutEntry{
+                    .binding = 2,
+                    .count = 1,
+                    .visibility = ghi::EShaderStage::Fragment,
+                    .type = ghi::EDescriptorType::StorageBuffer,
+                },
+            },
+            {
+                ghi::BindingLayoutEntry{
+                    .binding = 0,
+                    .count = 1,
+                    .visibility = static_cast<ghi::EShaderStage>(static_cast<u32>(ghi::EShaderStage::Vertex) |
+                                                                 static_cast<u32>(ghi::EShaderStage::Fragment)),
+                    .type = ghi::EDescriptorType::UniformBuffer,
+                },
+                ghi::BindingLayoutEntry{
+                    .binding = 1,
+                    .count = 1,
+                    .visibility = ghi::EShaderStage::Vertex,
+                    .type = ghi::EDescriptorType::StorageBuffer,
+                },
+            },
+        },
+        {&context->global_ubo_layout, &context->per_frame_ubo_layout}));
 
     AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, true, context->per_frame_ubo_layout,
                                                  {&context->per_frame_descriptor_table}));
 
-    AU_TRY_VAR(main_pass_vertex_shader,
-        ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_VERTEX_SHADER, ghi::EShaderStage::Vertex));
-    AU_TRY_VAR(main_pass_fragment_shader,
-        ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
+    AU_TRY_VAR(main_pass_vertex_shader, ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_VERTEX_SHADER,
+                                                                            ghi::EShaderStage::Vertex));
+    AU_TRY_VAR(main_pass_fragment_shader, ghi::utils::create_shader_from_glsl(
+                                              context->device, MAIN_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
 
-    AU_TRY_VAR(main_pass_pipeline, ghi::create_graphics_pipeline(
-        context->device,
-        {
-            .vertex_shader = main_pass_vertex_shader,
-            .fragment_shader = main_pass_fragment_shader,
+    AU_TRY_VAR(main_pass_pipeline,
+               ghi::create_graphics_pipeline(
+                   context->device,
+                   {
+                       .vertex_shader = main_pass_vertex_shader,
+                       .fragment_shader = main_pass_fragment_shader,
 
-            .cull_mode = ghi::ECullMode::Back,
+                       .cull_mode = ghi::ECullMode::Back,
 
-            .binding_layouts = {context->global_ubo_layout, context->per_frame_ubo_layout},
-            .vertex_bindings =
-                {
-                    {
-                        .binding = 0,
-                        .stride = sizeof(GeometryVertex),
-                        .input_rate = ghi::EInputRate::Vertex,
-                    },
-                },
-            .vertex_attributes =
-                {
-                    {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
-                    {.location = 1,
-                     .binding = 0,
-                     .format = ghi::EFormat::R32G32B32A32Float,
-                     .offset = sizeof(glm::vec4)},
-                },
-        }));
+                       .binding_layouts = {context->global_ubo_layout, context->per_frame_ubo_layout},
+                       .vertex_bindings =
+                           {
+                               {
+                                   .binding = 0,
+                                   .stride = sizeof(GeometryVertex),
+                                   .input_rate = ghi::EInputRate::Vertex,
+                               },
+                           },
+                       .vertex_attributes =
+                           {
+                               {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
+                               {.location = 1,
+                                .binding = 0,
+                                .format = ghi::EFormat::R32G32B32A32Float,
+                                .offset = sizeof(glm::vec4)},
+                           },
+                   }));
     context->main_pass_pipeline = main_pass_pipeline;
 
     ghi::destroy_shaders(context->device, {main_pass_vertex_shader, main_pass_fragment_shader});

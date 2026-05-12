@@ -1,25 +1,11 @@
 // IAVis: IA Real-Time Visualization Library
-// Copyright (C) 2026 IAS (ias@iasoft.dev)
+// Unlit Cube Example
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
 
 #include <auxid/containers/vec.hpp>
-
 #include <iavis/iavis.hpp>
-
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
-
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -47,7 +33,7 @@ namespace iavis
     if (!SDL_Init(SDL_INIT_VIDEO))
       return fail("failed to initialize SDL '%s'", SDL_GetError());
 
-    window = SDL_CreateWindow("IAVis Sandbox", init_info.surface_width, init_info.surface_height,
+    window = SDL_CreateWindow("IAVis Unlit Cube", init_info.surface_width, init_info.surface_height,
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
 
     if (!window)
@@ -58,11 +44,11 @@ namespace iavis
     AU_TRY_VAR(instance, iavis::create_context(init_info));
     AU_TRY_VAR(scene, iavis::create_scene(instance));
 
-    iavis::set_background_color(instance, {100.0f / 255.0f, 149.0f / 255.0f, 237.0f / 255.0f});
+    iavis::set_background_color(instance, {0.2f, 0.2f, 0.2f});
 
     SDL_ShowWindow(window);
 
-    AU_TRY_VAR(texture, iavis::create_texture_from_file(scene, "sandbox/res/negx.jpg"));
+    AU_TRY_VAR(texture, iavis::create_texture_from_file(scene, "examples/res/Rock063_1K-JPG_Color.jpg"));
     AU_TRY_VAR(material, iavis::create_material(scene, texture, {1.0f, 1.0f, 1.0f}));
 
     iavis::set_projection_matrix(instance, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
@@ -72,7 +58,10 @@ namespace iavis
     const auto cube = iavis::get_cube_geometry(scene);
     AU_TRY_VAR(entity, iavis::add_entity(scene, cube, material));
 
-    logger.info("successfully initialized the engine");
+    // Zero lights -> unlit rendering
+    iavis::set_light_count(instance, 0);
+
+    logger.info("successfully initialized the engine for unlit cube");
 
     bool running = true;
     f32 delta_time = 0.0f;
@@ -93,7 +82,7 @@ namespace iavis
 
       iavis::set_entity_transform(
           scene, entity,
-          glm::rotate(glm::mat4(1.0f), current_frame * glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+          glm::rotate(glm::mat4(1.0f), current_frame * glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.0f)));
 
       iavis::render_scene(scene);
     }

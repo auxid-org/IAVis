@@ -23,17 +23,12 @@ endif ()
 
 auxid_setup_project()
 
-option(IAVis_BUILD_TESTS "Build unit tests" ${IAVis_IS_TOP_LEVEL})
-option(IAVis_BUILD_SANDBOX "Build sandbox" ${IAVis_IS_TOP_LEVEL})
+option(IAVis_BUILD_EXAMPLES "Build examples" ${IAVis_IS_TOP_LEVEL})
 
 include(cmake/find_deps.cmake)
 
 add_subdirectory(src)
 
-if (IAVis_BUILD_TESTS)
-    add_subdirectory(tests)
-endif ()
-
-if (IAVis_BUILD_SANDBOX)
-    add_subdirectory(sandbox)
+if (IAVis_BUILD_EXAMPLES)
+    add_subdirectory(examples)
 endif ()

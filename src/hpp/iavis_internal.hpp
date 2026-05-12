@@ -1,5 +1,7 @@
 // IAVis: IA Real-Time Visualization Library
-// Copyright (C) 2026 IAS (ias@iasoft.dev)
+//
+// Copyright (C) 2026 I-A-S (ias@iasoft.dev)
+// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -92,9 +94,12 @@ namespace iavis
     u32 material_index;
   };
 
-  struct GlobalDataUBO
+  struct PerSceneDataUBO
   {
     glm::mat4 projection;
+    LightData lights[4];
+    u32 light_count;
+    u32 _pad[3];
   };
 
   struct PerFrameUBO
@@ -129,7 +134,7 @@ namespace iavis
   {
     ghi::Device device;
 
-    GlobalDataUBO global_data;
+    PerSceneDataUBO per_scene_data;
     PerFrameUBO per_frame_data;
 
     ghi::Buffer global_ubo;

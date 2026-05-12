@@ -3,6 +3,6 @@
 .local/
 build/
 out/
-sandbox/res/
+sandbox/
 
 compile_commands.json
