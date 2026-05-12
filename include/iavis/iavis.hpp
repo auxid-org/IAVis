@@ -50,7 +50,7 @@ namespace iavis
    * @param context Active rendering context.
    * @return Pair of surface width and height in pixels.
    */
-  auto get_surface_size(Context &context) -> Pair<u32, u32>;
+  auto get_surface_size(const Context &context) -> Pair<u32, u32>;
 
   /*
    * @brief Resizes the rendering surface to the requested dimensions.
@@ -98,12 +98,21 @@ namespace iavis
    * @param context Active rendering context.
    * @param index Light index (0 to 3).
    * @param position Position of the light in world space.
+   * @param target Target position the light is pointing at (used for shadow mapping).
    * @param ambient Ambient color/intensity of the light.
    * @param diffuse Diffuse color/intensity of the light.
    * @param specular Specular color/intensity of the light.
    * @return Nothing.
    */
-  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &ambient, const glm::vec3 &diffuse, const glm::vec3 &specular) -> void;
+  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &target, const glm::vec3 &ambient, const glm::vec3 &diffuse, const glm::vec3 &specular) -> void;
+
+  /*
+   * @brief Sets the shadow bias used for shadow mapping.
+   * @param context Active rendering context.
+   * @param bias Shadow bias value (default is 0.005).
+   * @return Nothing.
+   */
+  auto set_shadow_bias(Context &context, f32 bias) -> void;
 
   /*
    * @brief Sets the active light count.
@@ -114,6 +123,14 @@ namespace iavis
   auto set_light_count(Context &context, u32 count) -> void;
 
   /*
+   * @brief Enables or disables shadow mapping in the scene.
+   * @param context Active rendering context.
+   * @param enabled Whether to enable shadow mapping.
+   * @return Nothing.
+   */
+  auto set_shadow_mapping_enabled(Context &context, bool enabled) -> void;
+
+  /*
    * @brief Uploads indexed triangle geometry to GPU resources in the scene.
    * @param scene Scene that will own the geometry.
    * @param vertices Vertex buffer data.
@@ -122,6 +139,14 @@ namespace iavis
    */
   auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices)
       -> Result<Geometry>;
+
+  /*
+   * @brief Removes a geometry from the scene and releases associated resources.
+   * @param scene Scene that owns the geometry.
+   * @param geometry Geometry to remove.
+   * @return Nothing.
+   */
+  auto remove_geometry(Scene &scene, Geometry geometry) -> void;
 
   /*
    * @brief Returns the built-in quad mesh for the scene (cached per scene).
@@ -186,6 +211,14 @@ namespace iavis
   inline auto get_blank_texture(Scene &scene) -> Texture;
 
   /*
+   * @brief Removes a texture from the scene and releases associated resources.
+   * @param scene Scene that owns the texture.
+   * @param texture Texture to remove.
+   * @return Nothing.
+   */
+  auto remove_texture(Scene &scene, Texture texture) -> void;
+
+  /*
    * @brief Creates a material combining a diffuse texture and tint color.
    * @param scene Scene that will own the material.
    * @param diffuse Diffuse texture to sample.
@@ -208,6 +241,14 @@ namespace iavis
    * @return Blank material handle.
    */
   inline auto get_blank_material(Scene &scene) -> Material;
+
+  /*
+   * @brief Removes a material from the scene.
+   * @param scene Scene that owns the material.
+   * @param material Material to remove.
+   * @return Nothing.
+   */
+  auto remove_material(Scene &scene, Material material) -> void;
 
   /*
    * @brief Adds a drawable entity with the given mesh and material.

@@ -1,6 +1,19 @@
 // IAVis: IA Real-Time Visualization Library
-// Lights Example
 //
+// Copyright (C) 2026 I-A-S (ias@iasoft.dev)
+// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 #include <auxid/containers/vec.hpp>
 #include <iavis/iavis.hpp>
@@ -81,13 +94,12 @@ namespace iavis
       last_frame = current_frame;
 
       // Update Light 0 (Red-ish rotating)
-      iavis::set_light(instance, 0,
-                       glm::vec3(sin(current_frame * 1.5f) * 2.0f, 1.0f, cos(current_frame * 1.5f) * 2.0f),
+      iavis::set_light(instance, 0, glm::vec3(sin(current_frame * 1.5f) * 2.0f, 1.0f, cos(current_frame * 1.5f) * 2.0f), glm::vec3(0.0f),
                        glm::vec3(0.05f), glm::vec3(0.8f, 0.2f, 0.2f), glm::vec3(1.0f));
 
       // Update Light 1 (Blue-ish orbiting differently)
       iavis::set_light(instance, 1,
-                       glm::vec3(cos(current_frame * 2.0f) * 2.5f, -1.0f, sin(current_frame * 2.0f) * 2.5f),
+                       glm::vec3(cos(current_frame * 2.0f) * 2.5f, -1.0f, sin(current_frame * 2.0f) * 2.5f), glm::vec3(0.0f),
                        glm::vec3(0.05f), glm::vec3(0.2f, 0.2f, 0.8f), glm::vec3(1.0f));
 
       iavis::set_entity_transform(

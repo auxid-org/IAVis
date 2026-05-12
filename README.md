@@ -1,6 +1,7 @@
 <div align="center">
   <img src="logo.png" alt="IAVis Logo" width="190" style="border-radius: 1.15rem;"/>
   <br/>
+  <br/>
 
   <img src="https://img.shields.io/badge/license-Apache_v2-darkblue.svg" alt="License"/>
   <img src="https://img.shields.io/badge/standard-C%2B%2B20-darkred.svg" alt="C++ Standard"/>
@@ -20,7 +21,7 @@ IAVis is a Vulkan-based real-time visualization library for scientific applicati
 - **Instanced Rendering:** Render thousands of identical objects with minimal CPU overhead.
 - **Built-in Primitives:** Ready-to-use geometry including cubes, spheres, cylinders, and quads.
 - **Material & Texture System:** Support for custom textures and materials.
-- **Blinn-Phong Lighting:** Support for dynamic point lights with Blinn-Phong shading.
+- **Lighting & Shadows:** Support for dynamic point lights with Blinn-Phong shading and real-time shadow mapping.
 - **Windowing-Agnostic:** Easily integrates with windowing libraries like SDL3 or GLFW via surface creation callbacks.
 
 ## Examples
@@ -29,6 +30,7 @@ The repository includes several examples demonstrating different features of the
 
 - **`unlit-cube`**: A simple example showing how to render an unlit rotating cube.
 - **`lights`**: Demonstrates the Blinn-Phong lighting system with dynamic point lights.
+- **`shadows`**: Demonstrates the shadow mapping system with dynamic lights casting shadows on objects.
 - **`off-screen`**: Shows how to render a scene off-screen and save the output to an image file.
 
 You can find the source code for these examples in the `examples/` directory.

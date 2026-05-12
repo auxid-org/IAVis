@@ -1,12 +1,24 @@
 // IAVis: IA Real-Time Visualization Library
-// Off-screen Rendering Example
 //
+// Copyright (C) 2026 I-A-S (ias@iasoft.dev)
+// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
 
 #include <auxid/containers/vec.hpp>
 #include <iavis/iavis.hpp>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <vector>
 #include <fstream>
 
 namespace iavis
@@ -39,19 +51,19 @@ namespace iavis
     AU_TRY_VAR(entity, iavis::add_entity(scene, cube, material));
 
     iavis::set_light_count(instance, 1);
-    iavis::set_light(instance, 0, glm::vec3(2.0f, 3.0f, 2.0f), glm::vec3(0.1f), glm::vec3(1.0f), glm::vec3(1.0f));
+    iavis::set_light(instance, 0, glm::vec3(2.0f, 3.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.1f),
+                     glm::vec3(1.0f), glm::vec3(1.0f));
 
     logger.info("successfully initialized the engine for offscreen rendering");
 
-    iavis::set_entity_transform(
-        scene, entity,
-        glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.0f)));
+    iavis::set_entity_transform(scene, entity,
+                                glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.0f)));
 
     // Render a single frame
     iavis::render_scene(scene);
 
     u32 width = 800, height = 600;
-    std::vector<u8> pixels;
+    Vec<u8> pixels;
     pixels.resize(width * height * 4);
     AU_TRY_DISCARD(iavis::copy_backbuffer_to_cpu(instance, pixels));
 
@@ -59,16 +71,18 @@ namespace iavis
     ppm << "P6\n" << width << " " << height << "\n255\n";
 
     // Assuming BGRA format from Vulkan swapchain defaults
-    for (u32 y = 0; y < height; ++y) {
-        for (u32 x = 0; x < width; ++x) {
-            u32 idx = (y * width + x) * 4;
-            u8 b = pixels[idx + 0];
-            u8 g = pixels[idx + 1];
-            u8 r = pixels[idx + 2];
-            ppm.write(reinterpret_cast<char*>(&r), 1);
-            ppm.write(reinterpret_cast<char*>(&g), 1);
-            ppm.write(reinterpret_cast<char*>(&b), 1);
-        }
+    for (u32 y = 0; y < height; ++y)
+    {
+      for (u32 x = 0; x < width; ++x)
+      {
+        u32 idx = (y * width + x) * 4;
+        u8 b = pixels[idx + 0];
+        u8 g = pixels[idx + 1];
+        u8 r = pixels[idx + 2];
+        ppm.write(reinterpret_cast<char *>(&r), 1);
+        ppm.write(reinterpret_cast<char *>(&g), 1);
+        ppm.write(reinterpret_cast<char *>(&b), 1);
+      }
     }
     ppm.close();
 

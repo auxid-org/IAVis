@@ -1,5 +1,11 @@
 add_library(IAVis STATIC
-        cpp/iavis.cpp
+        cpp/context.cpp
+        cpp/pipelines.cpp
+        cpp/scene.cpp
+        cpp/geometry.cpp
+        cpp/texture.cpp
+        cpp/material.cpp
+        cpp/entity.cpp
 )
 
 target_include_directories(IAVis PUBLIC

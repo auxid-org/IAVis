@@ -71,6 +71,9 @@ namespace iavis
     u32 surface_height;
     SurfaceCreationCallback surface_creation_callback;
     void *surface_creation_callback_user_data;
+    u32 max_textures{1000};
+    u32 max_materials{1000};
+    u32 max_instances{100000};
   };
 
   struct Color

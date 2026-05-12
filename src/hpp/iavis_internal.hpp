@@ -94,17 +94,16 @@ namespace iavis
     u32 material_index;
   };
 
-  struct PerSceneDataUBO
-  {
-    glm::mat4 projection;
-    LightData lights[4];
-    u32 light_count;
-    u32 _pad[3];
-  };
-
   struct PerFrameUBO
   {
     glm::mat4 view;
+    glm::mat4 projection;
+    glm::mat4 light_space_matrix;
+    LightData lights[4];
+    u32 light_count;
+    u32 shadow_mapping_enabled;
+    f32 shadow_bias;
+    u32 _pad[1];
   };
 
   struct Scene_T
@@ -126,6 +125,14 @@ namespace iavis
     Vec<GeometryData> geometries;
     Vec<EntityData> entities;
 
+    Vec<u32> free_textures;
+    Vec<u32> free_materials;
+    Vec<u32> free_geometries;
+    Vec<u32> free_entities;
+
+    bool entities_dirty{true};
+    Vec<usize> sorted_entities;
+
     Vec<u32> dirty_textures;
     Vec<u32> dirty_materials;
   };
@@ -134,10 +141,12 @@ namespace iavis
   {
     ghi::Device device;
 
-    PerSceneDataUBO per_scene_data;
+    u32 max_textures;
+    u32 max_materials;
+    u32 max_instances;
+
     PerFrameUBO per_frame_data;
 
-    ghi::Buffer global_ubo;
     ghi::Buffer per_frame_ubo;
     ghi::Buffer instance_ssbo;
     ghi::BindingLayout global_ubo_layout;
@@ -145,5 +154,16 @@ namespace iavis
     ghi::DescriptorTable per_frame_descriptor_table;
 
     ghi::Pipeline main_pass_pipeline;
+    ghi::Pipeline shadow_pass_pipeline;
+    ghi::Image shadow_map;
+    ghi::Image shadow_dummy_color;
+    ghi::Sampler shadow_sampler;
+    bool shadow_map_needs_init{true};
+    f32 clear_color[4]{0.0f, 0.0f, 0.0f, 1.0f};
   };
+
+  auto create_pipelines(Context &context) -> Result<void>;
+  auto create_default_geometries(Scene &scene) -> Result<void>;
+  auto create_default_textures_and_materials(Scene &scene) -> Result<void>;
+  auto update_resources(Scene &scene) -> void;
 } // namespace iavis

@@ -23,7 +23,7 @@ FetchContent_Declare(
 
 FetchContent_MakeAvailable(IAGHI glm DearImGui_CMake)
 
-if(IAVis_BUILD_SANDBOX)
+if(IAVis_BUILD_EXAMPLES)
     FetchContent_Declare(
             SDL
             GIT_REPOSITORY https://github.com/libsdl-org/SDL
