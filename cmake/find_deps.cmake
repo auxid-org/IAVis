@@ -14,14 +14,7 @@ FetchContent_Declare(
         OVERRIDE_FIND_PACKAGE
 )
 
-FetchContent_Declare(
-        DearImGui_CMake
-        GIT_REPOSITORY https://github.com/I-A-S/imgui-cmake
-        GIT_TAG        main
-        OVERRIDE_FIND_PACKAGE
-)
-
-FetchContent_MakeAvailable(IAGHI glm DearImGui_CMake)
+FetchContent_MakeAvailable(IAGHI glm)
 
 if(IAVis_BUILD_EXAMPLES)
     FetchContent_Declare(
