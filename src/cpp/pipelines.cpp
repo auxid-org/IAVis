@@ -1,19 +1,11 @@
 // IAVis: IA Real-Time Visualization Library
 //
 // Copyright (C) 2026 I-A-S (ias@iasoft.dev)
-// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
+// Copyright (C) 2026 IASoft (PVT) LTD (contact@iasoft.dev)
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This source code is licensed under the PolyForm Noncommercial License 1.0.0.
+// A copy of this license is included in the LICENSE file at the root of this project,
+// and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
 #include <iavis_internal.hpp>
 
@@ -350,8 +342,11 @@ void main() {
                    }));
     context->main_pass_pipeline = main_pass_pipeline;
 
-    AU_TRY_VAR(shadow_pass_vertex_shader, ghi::utils::create_shader_from_glsl(context->device, SHADOW_PASS_VERTEX_SHADER, ghi::EShaderStage::Vertex));
-    AU_TRY_VAR(shadow_pass_fragment_shader, ghi::utils::create_shader_from_glsl(context->device, SHADOW_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
+    AU_TRY_VAR(shadow_pass_vertex_shader, ghi::utils::create_shader_from_glsl(
+                                              context->device, SHADOW_PASS_VERTEX_SHADER, ghi::EShaderStage::Vertex));
+    AU_TRY_VAR(
+        shadow_pass_fragment_shader,
+        ghi::utils::create_shader_from_glsl(context->device, SHADOW_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
 
     const ghi::EFormat shadow_color_format = ghi::EFormat::R8G8B8A8Unorm;
 
@@ -388,31 +383,24 @@ void main() {
                    }));
     context->shadow_pass_pipeline = shadow_pass_pipeline;
 
-    ghi::destroy_shaders(context->device, {main_pass_vertex_shader, main_pass_fragment_shader, shadow_pass_vertex_shader, shadow_pass_fragment_shader});
+    ghi::destroy_shaders(context->device, {main_pass_vertex_shader, main_pass_fragment_shader,
+                                           shadow_pass_vertex_shader, shadow_pass_fragment_shader});
 
-    ghi::ImageDesc shadow_map_desc{
-        .width = 2048,
-        .height = 2048,
-        .format = ghi::EFormat::D32Sfloat,
-        .usage = ghi::EImageUsage::DepthTarget | ghi::EImageUsage::Sampled,
-        .debug_name = "ShadowMap"
-    };
+    ghi::ImageDesc shadow_map_desc{.width = 2048,
+                                   .height = 2048,
+                                   .format = ghi::EFormat::D32Sfloat,
+                                   .usage = ghi::EImageUsage::DepthTarget | ghi::EImageUsage::Sampled,
+                                   .debug_name = "ShadowMap"};
     AU_TRY_DISCARD(ghi::create_images(context->device, {&shadow_map_desc, 1}, {&context->shadow_map}));
 
-    ghi::ImageDesc shadow_dummy_color_desc{
-        .width = 2048,
-        .height = 2048,
-        .format = ghi::EFormat::R8G8B8A8Unorm,
-        .usage = ghi::EImageUsage::ColorTarget,
-        .debug_name = "ShadowDummyColor"
-    };
+    ghi::ImageDesc shadow_dummy_color_desc{.width = 2048,
+                                           .height = 2048,
+                                           .format = ghi::EFormat::R8G8B8A8Unorm,
+                                           .usage = ghi::EImageUsage::ColorTarget,
+                                           .debug_name = "ShadowDummyColor"};
     AU_TRY_DISCARD(ghi::create_images(context->device, {&shadow_dummy_color_desc, 1}, {&context->shadow_dummy_color}));
 
-    ghi::SamplerDesc shadow_sampler_desc{
-        .linear_filter = 1,
-        .repeat_uv = 0,
-        .debug_name = "ShadowSampler"
-    };
+    ghi::SamplerDesc shadow_sampler_desc{.linear_filter = 1, .repeat_uv = 0, .debug_name = "ShadowSampler"};
     AU_TRY_DISCARD(ghi::create_samplers(context->device, {&shadow_sampler_desc, 1}, {&context->shadow_sampler}));
 
     ghi::update_descriptor_tables(context->device, {

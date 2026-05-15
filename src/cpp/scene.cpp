@@ -1,19 +1,11 @@
 // IAVis: IA Real-Time Visualization Library
 //
 // Copyright (C) 2026 I-A-S (ias@iasoft.dev)
-// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
+// Copyright (C) 2026 IASoft (PVT) LTD (contact@iasoft.dev)
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This source code is licensed under the PolyForm Noncommercial License 1.0.0.
+// A copy of this license is included in the LICENSE file at the root of this project,
+// and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
 #include <iavis_internal.hpp>
 #include <algorithm>
@@ -150,52 +142,52 @@ namespace iavis
 
     // Populate instance data once for both passes
     u32 total_instances = 0;
-    
+
     if (scene->entities_dirty)
     {
-        scene->sorted_entities.clear();
-        scene->sorted_entities.reserve(scene->entities.size());
-        for (usize i = 0; i < scene->entities.size(); ++i)
+      scene->sorted_entities.clear();
+      scene->sorted_entities.reserve(scene->entities.size());
+      for (usize i = 0; i < scene->entities.size(); ++i)
+      {
+        if (scene->entities[i].geometry_data != nullptr)
         {
-            if (scene->entities[i].geometry_data != nullptr)
-            {
-                scene->sorted_entities.push_back(i);
-            }
+          scene->sorted_entities.push_back(i);
         }
+      }
 
-        if (!scene->sorted_entities.empty())
-        {
-            std::sort(scene->sorted_entities.begin(), scene->sorted_entities.end(), [&](usize a, usize b) {
-                return scene->entities[a].geometry_data < scene->entities[b].geometry_data;
-            });
-        }
-        
-        scene->entities_dirty = false;
+      if (!scene->sorted_entities.empty())
+      {
+        std::sort(scene->sorted_entities.begin(), scene->sorted_entities.end(), [&](usize a, usize b) {
+          return scene->entities[a].geometry_data < scene->entities[b].geometry_data;
+        });
+      }
+
+      scene->entities_dirty = false;
     }
 
     if (!scene->sorted_entities.empty())
     {
-        const auto instance_ptr = static_cast<InstanceData *>(
-            ghi::map_frame_bound_buffer(scene->context->device, scene->context->instance_ssbo));
+      const auto instance_ptr = static_cast<InstanceData *>(
+          ghi::map_frame_bound_buffer(scene->context->device, scene->context->instance_ssbo));
 
-        for (usize i = 0; i < scene->sorted_entities.size(); ++i)
-        {
-          if (total_instances >= scene->context->max_instances)
-            break;
-            
-          const auto &entity = scene->entities[scene->sorted_entities[i]];
-          auto &instance_data = instance_ptr[total_instances];
-          instance_data.model_matrix = entity.transform_matrix;
-          glm::mat3 nm = entity.normal_matrix;
-          instance_data.normal_matrix_col0 = glm::vec4(nm[0], 0.0f);
-          instance_data.normal_matrix_col1 = glm::vec4(nm[1], 0.0f);
-          instance_data.normal_matrix_col2 = glm::vec4(nm[2], 0.0f);
-          instance_data.material_index = static_cast<u32>(entity.material);
+      for (usize i = 0; i < scene->sorted_entities.size(); ++i)
+      {
+        if (total_instances >= scene->context->max_instances)
+          break;
 
-          total_instances++;
-        }
+        const auto &entity = scene->entities[scene->sorted_entities[i]];
+        auto &instance_data = instance_ptr[total_instances];
+        instance_data.model_matrix = entity.transform_matrix;
+        glm::mat3 nm = entity.normal_matrix;
+        instance_data.normal_matrix_col0 = glm::vec4(nm[0], 0.0f);
+        instance_data.normal_matrix_col1 = glm::vec4(nm[1], 0.0f);
+        instance_data.normal_matrix_col2 = glm::vec4(nm[2], 0.0f);
+        instance_data.material_index = static_cast<u32>(entity.material);
 
-        ghi::unmap_buffer(scene->context->device, scene->context->instance_ssbo);
+        total_instances++;
+      }
+
+      ghi::unmap_buffer(scene->context->device, scene->context->instance_ssbo);
     }
 
     // --- SHADOW PASS ---
@@ -204,15 +196,16 @@ namespace iavis
       ghi::ImageBarrier shadow_barriers[] = {
           {
               .image = scene->context->shadow_map,
-              .old_state = scene->context->shadow_map_needs_init ? ghi::EResourceState::Undefined : ghi::EResourceState::GeneralRead,
+              .old_state = scene->context->shadow_map_needs_init ? ghi::EResourceState::Undefined
+                                                                 : ghi::EResourceState::GeneralRead,
               .new_state = ghi::EResourceState::DepthTarget,
           },
           {
               .image = scene->context->shadow_dummy_color,
-              .old_state = scene->context->shadow_map_needs_init ? ghi::EResourceState::Undefined : ghi::EResourceState::ColorTarget,
+              .old_state = scene->context->shadow_map_needs_init ? ghi::EResourceState::Undefined
+                                                                 : ghi::EResourceState::ColorTarget,
               .new_state = ghi::EResourceState::ColorTarget,
-          }
-      };
+          }};
       scene->context->shadow_map_needs_init = false;
       ghi::cmd_pipeline_barrier(cmd, {}, {shadow_barriers, 2});
 
@@ -227,12 +220,10 @@ namespace iavis
       shadow_depth_attachment.load_op_clear = 1;
       shadow_depth_attachment.store_op_store = 1;
 
-      ghi::RenderingInfo shadow_rendering_info{
-          .width = 2048,
-          .height = 2048,
-          .color_attachments = {&shadow_color_attachment, 1},
-          .depth_attachment = &shadow_depth_attachment
-      };
+      ghi::RenderingInfo shadow_rendering_info{.width = 2048,
+                                               .height = 2048,
+                                               .color_attachments = {&shadow_color_attachment, 1},
+                                               .depth_attachment = &shadow_depth_attachment};
 
       ghi::cmd_begin_rendering(scene->context->device, cmd, shadow_rendering_info);
       ghi::cmd_set_viewport(cmd, 0, 0, 2048.0f, 2048.0f);
@@ -240,7 +231,8 @@ namespace iavis
 
       ghi::cmd_begin_pipeline(cmd, scene->context->shadow_pass_pipeline);
       ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->shadow_pass_pipeline, scene->global_descriptor_table, {});
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->shadow_pass_pipeline, scene->context->per_frame_descriptor_table);
+      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->shadow_pass_pipeline,
+                                                 scene->context->per_frame_descriptor_table);
 
       if (total_instances > 0)
       {
@@ -284,18 +276,16 @@ namespace iavis
     }
     else if (scene->context->shadow_map_needs_init)
     {
-      ghi::ImageBarrier shadow_barriers[] = {
-          {
-              .image = scene->context->shadow_map,
-              .old_state = ghi::EResourceState::Undefined,
-              .new_state = ghi::EResourceState::GeneralRead,
-          },
-          {
-              .image = scene->context->shadow_dummy_color,
-              .old_state = ghi::EResourceState::Undefined,
-              .new_state = ghi::EResourceState::ColorTarget,
-          }
-      };
+      ghi::ImageBarrier shadow_barriers[] = {{
+                                                 .image = scene->context->shadow_map,
+                                                 .old_state = ghi::EResourceState::Undefined,
+                                                 .new_state = ghi::EResourceState::GeneralRead,
+                                             },
+                                             {
+                                                 .image = scene->context->shadow_dummy_color,
+                                                 .old_state = ghi::EResourceState::Undefined,
+                                                 .new_state = ghi::EResourceState::ColorTarget,
+                                             }};
       scene->context->shadow_map_needs_init = false;
       ghi::cmd_pipeline_barrier(cmd, {}, {shadow_barriers, 2});
     }
@@ -318,15 +308,11 @@ namespace iavis
     depth_attachment.store_op_store = 1;
 
     ghi::RenderingInfo rendering_info{
-        .width = w,
-        .height = h,
-        .color_attachments = {&color_attachment, 1},
-        .depth_attachment = &depth_attachment
-    };
+        .width = w, .height = h, .color_attachments = {&color_attachment, 1}, .depth_attachment = &depth_attachment};
 
     ghi::cmd_begin_rendering(scene->context->device, cmd, rendering_info);
 
-    ghi::cmd_set_viewport(cmd, 0, 0, (f32)w, (f32)h);
+    ghi::cmd_set_viewport(cmd, 0, 0, (f32) w, (f32) h);
     ghi::cmd_set_scissor(cmd, 0, 0, w, h);
 
     ghi::cmd_begin_pipeline(cmd, scene->context->main_pass_pipeline);

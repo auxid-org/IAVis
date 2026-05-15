@@ -1,19 +1,11 @@
 // IAVis: IA Real-Time Visualization Library
 //
 // Copyright (C) 2026 I-A-S (ias@iasoft.dev)
-// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
+// Copyright (C) 2026 IASoft (PVT) LTD (contact@iasoft.dev)
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This source code is licensed under the PolyForm Noncommercial License 1.0.0.
+// A copy of this license is included in the LICENSE file at the root of this project,
+// and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
 #include <iavis_internal.hpp>
 
@@ -28,17 +20,17 @@ namespace iavis
     u32 index;
     if (!scene->free_materials.empty())
     {
-        index = scene->free_materials.back();
-        scene->free_materials.pop_back();
-        scene->materials[index] = result;
+      index = scene->free_materials.back();
+      scene->free_materials.pop_back();
+      scene->materials[index] = result;
     }
     else
     {
-        if (scene->materials.size() >= scene->context->max_materials)
-          return fail("max material count reached");
-          
-        index = static_cast<u32>(scene->materials.size());
-        scene->materials.push_back(result);
+      if (scene->materials.size() >= scene->context->max_materials)
+        return fail("max material count reached");
+
+      index = static_cast<u32>(scene->materials.size());
+      scene->materials.push_back(result);
     }
 
     scene->dirty_materials.push_back(index);
@@ -48,11 +40,11 @@ namespace iavis
 
   auto remove_material(Scene &scene, Material material) -> void
   {
-      const auto index = static_cast<u32>(material);
-      if (index < scene->materials.size())
-      {
-          scene->free_materials.push_back(index);
-      }
+    const auto index = static_cast<u32>(material);
+    if (index < scene->materials.size())
+    {
+      scene->free_materials.push_back(index);
+    }
   }
 
   auto create_default_textures_and_materials(Scene &scene) -> Result<void>

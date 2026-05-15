@@ -1,19 +1,11 @@
 // IAVis: IA Real-Time Visualization Library
 //
 // Copyright (C) 2026 I-A-S (ias@iasoft.dev)
-// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
+// Copyright (C) 2026 IASoft (PVT) LTD (contact@iasoft.dev)
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This source code is licensed under the PolyForm Noncommercial License 1.0.0.
+// A copy of this license is included in the LICENSE file at the root of this project,
+// and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
 #include <iavis_internal.hpp>
 
@@ -33,14 +25,14 @@ namespace iavis
     u32 index;
     if (!scene->free_geometries.empty())
     {
-        index = scene->free_geometries.back();
-        scene->free_geometries.pop_back();
-        scene->geometries[index] = result;
+      index = scene->free_geometries.back();
+      scene->free_geometries.pop_back();
+      scene->geometries[index] = result;
     }
     else
     {
-        index = static_cast<u32>(scene->geometries.size());
-        scene->geometries.push_back(result);
+      index = static_cast<u32>(scene->geometries.size());
+      scene->geometries.push_back(result);
     }
 
     return static_cast<Geometry>(index);
@@ -48,18 +40,19 @@ namespace iavis
 
   auto remove_geometry(Scene &scene, Geometry geometry) -> void
   {
-      const auto index = static_cast<u32>(geometry);
-      if (index < scene->geometries.size() && scene->geometries[index].vertex_buffer != nullptr)
-      {
-          ghi::wait_idle(scene->context->device);
-          ghi::destroy_buffers(scene->context->device, {scene->geometries[index].vertex_buffer, scene->geometries[index].index_buffer});
-          scene->geometries[index].vertex_buffer = nullptr;
-          scene->geometries[index].index_buffer = nullptr;
-          scene->free_geometries.push_back(index);
-          
-          // Mark entities as dirty so sorting handles the removed geometry
-          scene->entities_dirty = true;
-      }
+    const auto index = static_cast<u32>(geometry);
+    if (index < scene->geometries.size() && scene->geometries[index].vertex_buffer != nullptr)
+    {
+      ghi::wait_idle(scene->context->device);
+      ghi::destroy_buffers(scene->context->device,
+                           {scene->geometries[index].vertex_buffer, scene->geometries[index].index_buffer});
+      scene->geometries[index].vertex_buffer = nullptr;
+      scene->geometries[index].index_buffer = nullptr;
+      scene->free_geometries.push_back(index);
+
+      // Mark entities as dirty so sorting handles the removed geometry
+      scene->entities_dirty = true;
+    }
   }
 
   auto get_quad_geometry(Scene &scene) -> Geometry

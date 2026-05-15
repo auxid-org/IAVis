@@ -1,19 +1,11 @@
 // IAVis: IA Real-Time Visualization Library
 //
 // Copyright (C) 2026 I-A-S (ias@iasoft.dev)
-// Copyright (C) 2026 IASoft PVT LTD (contact@iasoft.dev)
+// Copyright (C) 2026 IASoft (PVT) LTD (contact@iasoft.dev)
 //
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-// http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+// This source code is licensed under the PolyForm Noncommercial License 1.0.0.
+// A copy of this license is included in the LICENSE file at the root of this project,
+// and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
 #pragma once
 
@@ -104,7 +96,8 @@ namespace iavis
    * @param specular Specular color/intensity of the light.
    * @return Nothing.
    */
-  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &target, const glm::vec3 &ambient, const glm::vec3 &diffuse, const glm::vec3 &specular) -> void;
+  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &target,
+                 const glm::vec3 &ambient, const glm::vec3 &diffuse, const glm::vec3 &specular) -> void;
 
   /*
    * @brief Sets the shadow bias used for shadow mapping.
@@ -137,8 +130,7 @@ namespace iavis
    * @param indices Index buffer (triangle list).
    * @return Handle to the created geometry on success, or an error result on failure.
    */
-  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices)
-      -> Result<Geometry>;
+  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>;
 
   /*
    * @brief Removes a geometry from the scene and releases associated resources.
@@ -185,7 +177,8 @@ namespace iavis
    * @param generate_mipmaps Whether to generate mipmaps for the texture.
    * @return Handle to the created texture on success, or an error result on failure.
    */
-  auto create_texture(Scene &scene, u32 width, u32 height, Span<const u8> data, bool generate_mipmaps = true) -> Result<Texture>;
+  auto create_texture(Scene &scene, u32 width, u32 height, Span<const u8> data, bool generate_mipmaps = true)
+      -> Result<Texture>;
 
   /*
    * @brief Loads a texture from an image file on disk.
@@ -225,8 +218,7 @@ namespace iavis
    * @param color Optional tint multiplied with the texture (defaults to white).
    * @return Handle to the created material on success, or an error result on failure.
    */
-  auto create_material(Scene &scene, Texture diffuse, const Color &color = Color::white())
-      -> Result<Material>;
+  auto create_material(Scene &scene, Texture diffuse, const Color &color = Color::white()) -> Result<Material>;
 
   /*
    * @brief Returns the library default material handle for the scene.
