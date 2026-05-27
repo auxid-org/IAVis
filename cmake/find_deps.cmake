@@ -14,6 +14,8 @@ FetchContent_Declare(
         OVERRIDE_FIND_PACKAGE
 )
 
+set(IAGHI_BUILD_UTILS ON CACHE BOOL "Build IAGHI utility module (GLSL, image upload)" FORCE)
+
 FetchContent_MakeAvailable(IAGHI glm)
 
 if(IAVis_BUILD_EXAMPLES)

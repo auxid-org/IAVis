@@ -7,14 +7,19 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <auxid/containers/vec.hpp>
-#include <iavis/iavis.hpp>
+#include <auxid/macros.hpp>
+
+import auxid;
+import iavis;
+
+#include <fstream>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
-#include <fstream>
 
 namespace iavis
 {
+  using namespace au;
+
   auto main() -> Result<void>
   {
     auto &logger = auxid::get_thread_logger();
@@ -51,7 +56,6 @@ namespace iavis
     iavis::set_entity_transform(scene, entity,
                                 glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.0f)));
 
-    // Render a single frame
     iavis::render_scene(scene);
 
     u32 width = 800, height = 600;
@@ -62,7 +66,6 @@ namespace iavis
     std::ofstream ppm("offscreen_output.ppm", std::ios::binary);
     ppm << "P6\n" << width << " " << height << "\n255\n";
 
-    // Assuming BGRA format from Vulkan swapchain defaults
     for (u32 y = 0; y < height; ++y)
     {
       for (u32 x = 0; x < width; ++x)
@@ -88,11 +91,14 @@ namespace iavis
 
 int main(int argc, char *argv[])
 {
+  AU_UNUSED(argc);
+  AU_UNUSED(argv);
+
   au::auxid::MainThreadGuard _thread_guard;
 
-  if (const auto res = iavis::main(); !res)
+  if (const auto res = iavis::main(); res.is_err())
   {
-    au::auxid::get_thread_logger().error("%s", res.error().c_str());
+    au::auxid::get_thread_logger().error("{}", res.unwrap_err());
     return -1;
   }
 

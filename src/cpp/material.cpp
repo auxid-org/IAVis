@@ -7,7 +7,15 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <iavis_internal.hpp>
+module;
+
+#include <auxid/macros.hpp>
+#include <utility>
+
+module iavis;
+
+import auxid;
+import iavis.internal;
 
 namespace iavis
 {

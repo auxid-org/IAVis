@@ -7,7 +7,15 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <iavis_internal.hpp>
+module;
+
+#include <auxid/macros.hpp>
+#include <utility>
+
+module iavis;
+
+import auxid;
+import iavis.internal;
 
 namespace iavis
 {
@@ -68,7 +76,8 @@ namespace iavis
     if (index < scene->textures.size() && scene->textures[index] != nullptr)
     {
       ghi::wait_idle(scene->context->device);
-      ghi::destroy_images(scene->context->device, {scene->textures[index]});
+      const ghi::Image images[] = {scene->textures[index]};
+      ghi::destroy_images(scene->context->device, images);
       scene->textures[index] = nullptr;
       scene->free_textures.push_back(index);
     }

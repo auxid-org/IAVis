@@ -1,3 +1,9 @@
+set(IAVIS_MODULE_FILES
+        modules/iavis-definitions.cppm
+        modules/iavis-internal.cppm
+        modules/iavis.cppm
+)
+
 add_library(IAVis STATIC
         cpp/context.cpp
         cpp/pipelines.cpp
@@ -8,19 +14,21 @@ add_library(IAVis STATIC
         cpp/entity.cpp
 )
 
-target_include_directories(IAVis PUBLIC
-    $<BUILD_INTERFACE:${IAVis_ROOT}/include>
-    $<INSTALL_INTERFACE:include>
+target_sources(IAVis
+        PUBLIC FILE_SET iavis_modules TYPE CXX_MODULES
+        BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+        FILES ${IAVIS_MODULE_FILES}
 )
-target_include_directories(IAVis PRIVATE hpp)
 
-target_link_libraries(IAVis PUBLIC
-        libauxid
-        auxid_platform_standard
-)
+set_target_properties(IAVis PROPERTIES CXX_SCAN_FOR_MODULES ON)
+
+target_link_libraries(IAVis PUBLIC libauxid)
 
 target_link_libraries(IAVis PRIVATE
         glm
         IAGHI
 )
 
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND WIN32)
+    target_link_libraries(IAVis PRIVATE stdc++exp)
+endif()

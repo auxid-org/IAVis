@@ -7,18 +7,32 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <iavis_internal.hpp>
+module;
+
+#include <auxid/macros.hpp>
+#include <utility>
+
+#include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
+
+module iavis;
+
+import auxid;
+import iavis.internal;
 
 namespace iavis
 {
   auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>
   {
+    const usize vertex_bytes = vertices.size() * sizeof(GeometryVertex);
+    const usize index_bytes = indices.size() * sizeof(u32);
+
     AU_TRY_VAR(vertex_buffer,
-               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex,
-                                                      vertices.size_bytes(), vertices.data(), vertices.size_bytes()));
+               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex, vertex_bytes,
+                                                      vertices.data(), vertex_bytes));
     AU_TRY_VAR(index_buffer,
-               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Index,
-                                                      indices.size_bytes(), indices.data(), indices.size_bytes()));
+               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Index, index_bytes,
+                                                      indices.data(), index_bytes));
 
     const auto result = GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
 
@@ -44,8 +58,8 @@ namespace iavis
     if (index < scene->geometries.size() && scene->geometries[index].vertex_buffer != nullptr)
     {
       ghi::wait_idle(scene->context->device);
-      ghi::destroy_buffers(scene->context->device,
-                           {scene->geometries[index].vertex_buffer, scene->geometries[index].index_buffer});
+      const ghi::Buffer buffers[] = {scene->geometries[index].vertex_buffer, scene->geometries[index].index_buffer};
+      ghi::destroy_buffers(scene->context->device, buffers);
       scene->geometries[index].vertex_buffer = nullptr;
       scene->geometries[index].index_buffer = nullptr;
       scene->free_geometries.push_back(index);

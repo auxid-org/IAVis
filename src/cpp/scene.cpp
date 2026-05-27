@@ -7,85 +7,83 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <iavis_internal.hpp>
+module;
+
 #include <algorithm>
+#include <auxid/macros.hpp>
+#include <cstring>
+#include <utility>
+
+#include <glm/glm.hpp>
+
+module iavis;
+
+import auxid;
+import iavis.internal;
 
 namespace iavis
 {
-  auto __internal_destroy_scene(HeapAllocator *allocator, Scene_T *scene) -> void
-  {
-    ghi::wait_idle(scene->context->device);
-
-    for (const auto &image : scene->textures)
-    {
-      if (image == ghi::utils::get_default_image())
-        continue;
-
-      ghi::destroy_images(scene->context->device, {image});
-    }
-    scene->textures.clear();
-
-    scene->materials.clear();
-
-    for (const auto &geometry : scene->geometries)
-      ghi::destroy_buffers(scene->context->device, {geometry.vertex_buffer, geometry.index_buffer});
-    scene->geometries.clear();
-
-    scene->entities.clear();
-
-    ghi::destroy_buffers(scene->context->device, {scene->material_ssbo});
-
-    scene->~Scene_T();
-    allocator->free(scene, sizeof(Scene_T), alignof(Scene_T));
-  }
-
   auto create_scene(Context &context) -> Result<Scene>
   {
-    HeapAllocator alloc;
-    void *mem = alloc.alloc(sizeof(Scene_T), alignof(Scene_T));
+    au::memory::HeapAllocator alloc;
+    void *mem = alloc.try_alloc(sizeof(Scene_T), alignof(Scene_T));
     if (!mem)
       return fail("failed to allocate scene");
 
     const auto scene = new (mem) Scene_T();
     scene->context = context.get();
 
-    auto result = Box<Scene_T, Deleter_Scene_T<HeapAllocator>>(scene, Deleter_Scene_T<HeapAllocator>());
+    SceneDeleter deleter{.alloc = alloc};
+    auto result = Box<Scene_T, SceneDeleter>(scene, deleter);
 
-    AU_TRY_DISCARD(ghi::create_buffers(context->device,
-                                       {
-                                           ghi::BufferDesc{
-                                               .size_bytes = sizeof(MaterialData) * context->max_materials,
-                                               .usage = ghi::EBufferUsage::StaticStorage,
-                                               .cpu_visible = true,
-                                           },
-                                       },
-                                       {&scene->material_ssbo}));
+    const ghi::BufferDesc material_buffer_desc{
+        .size_bytes = sizeof(MaterialData) * context->max_materials,
+        .usage = ghi::EBufferUsage::StaticStorage,
+        .cpu_visible = true,
+    };
+    const ghi::BufferDesc material_buffer_descs[] = {material_buffer_desc};
+    ghi::Buffer *material_buffer_outs[] = {&scene->material_ssbo};
+    if (const auto buffer_res =
+            ghi::create_buffers(context->device, material_buffer_descs, material_buffer_outs);
+        buffer_res.is_err())
+    {
+      return fail(std::move(buffer_res.unwrap_err()));
+    }
 
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, false, context->global_ubo_layout,
-                                                 {&scene->global_descriptor_table}));
+    ghi::DescriptorTable *global_table_outs[] = {&scene->global_descriptor_table};
+    if (const auto table_res = ghi::create_descriptor_tables(context->device, false, context->global_ubo_layout,
+                                                           global_table_outs);
+        table_res.is_err())
+    {
+      return fail(std::move(table_res.unwrap_err()));
+    }
 
-    ghi::update_descriptor_tables(context->device, {
-                                                       {
-                                                           .table = scene->global_descriptor_table,
-                                                           .binding = 1,
-                                                           .array_element = 0,
+    const ghi::DescriptorUpdate global_updates[] = {
+        {
+            .table = scene->global_descriptor_table,
+            .binding = 1,
+            .array_element = 0,
 
-                                                           .buffer = scene->material_ssbo,
-                                                           .buffer_offset = 0,
-                                                           .buffer_range = 0,
-                                                       },
-                                                       {
-                                                           .table = scene->global_descriptor_table,
-                                                           .binding = 2,
-                                                           .array_element = 0,
+            .buffer = scene->material_ssbo,
+            .buffer_offset = 0,
+            .buffer_range = 0,
+        },
+        {
+            .table = scene->global_descriptor_table,
+            .binding = 2,
+            .array_element = 0,
 
-                                                           .image = context->shadow_map,
-                                                           .sampler = context->shadow_sampler,
-                                                       },
-                                                   });
+            .image = context->shadow_map,
+            .sampler = context->shadow_sampler,
+        },
+    };
+    ghi::update_descriptor_tables(context->device, global_updates);
 
-    AU_TRY_DISCARD(create_default_geometries(result));
-    AU_TRY_DISCARD(create_default_textures_and_materials(result));
+    if (const auto geom_res = create_default_geometries(result); geom_res.is_err())
+      return fail(std::move(geom_res.unwrap_err()));
+
+    if (const auto tex_res = create_default_textures_and_materials(result); tex_res.is_err())
+      return fail(std::move(tex_res.unwrap_err()));
 
     return result;
   }
@@ -107,7 +105,7 @@ namespace iavis
         });
       }
 
-      ghi::update_descriptor_tables(scene->context->device, updates);
+      ghi::update_descriptor_tables(scene->context->device, Span<const ghi::DescriptorUpdate>(updates));
 
       scene->dirty_textures.clear();
     }
@@ -140,7 +138,6 @@ namespace iavis
     u32 w, h;
     ghi::get_swapchain_extent(scene->context->device, w, h);
 
-    // Populate instance data once for both passes
     u32 total_instances = 0;
 
     if (scene->entities_dirty)
@@ -190,7 +187,6 @@ namespace iavis
       ghi::unmap_buffer(scene->context->device, scene->context->instance_ssbo);
     }
 
-    // --- SHADOW PASS ---
     if (scene->context->per_frame_data.shadow_mapping_enabled)
     {
       ghi::ImageBarrier shadow_barriers[] = {
@@ -207,7 +203,7 @@ namespace iavis
               .new_state = ghi::EResourceState::ColorTarget,
           }};
       scene->context->shadow_map_needs_init = false;
-      ghi::cmd_pipeline_barrier(cmd, {}, {shadow_barriers, 2});
+      ghi::cmd_pipeline_barrier(cmd, {}, shadow_barriers);
 
       ghi::ColorAttachment shadow_color_attachment{};
       shadow_color_attachment.texture = scene->context->shadow_dummy_color;
@@ -220,9 +216,10 @@ namespace iavis
       shadow_depth_attachment.load_op_clear = 1;
       shadow_depth_attachment.store_op_store = 1;
 
+      const ghi::ColorAttachment shadow_colors[] = {shadow_color_attachment};
       ghi::RenderingInfo shadow_rendering_info{.width = 2048,
                                                .height = 2048,
-                                               .color_attachments = {&shadow_color_attachment, 1},
+                                               .color_attachments = shadow_colors,
                                                .depth_attachment = &shadow_depth_attachment};
 
       ghi::cmd_begin_rendering(scene->context->device, cmd, shadow_rendering_info);
@@ -230,7 +227,8 @@ namespace iavis
       ghi::cmd_set_scissor(cmd, 0, 0, 2048, 2048);
 
       ghi::cmd_begin_pipeline(cmd, scene->context->shadow_pass_pipeline);
-      ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->shadow_pass_pipeline, scene->global_descriptor_table, {});
+      ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->shadow_pass_pipeline, scene->global_descriptor_table,
+                                     Span<const u32>{});
       ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->shadow_pass_pipeline,
                                                  scene->context->per_frame_descriptor_table);
 
@@ -245,7 +243,11 @@ namespace iavis
           const auto &entity = scene->entities[scene->sorted_entities[i]];
           if (entity.geometry_data != current_geometry)
           {
-            ghi::cmd_bind_vertex_buffers(cmd, 0, {current_geometry->vertex_buffer}, {0});
+            {
+              const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
+              const u64 vertex_offsets[] = {0};
+              ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
+            }
             ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
             ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
 
@@ -258,7 +260,11 @@ namespace iavis
 
         if (current_instance_count > 0)
         {
-          ghi::cmd_bind_vertex_buffers(cmd, 0, {current_geometry->vertex_buffer}, {0});
+          {
+            const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
+            const u64 vertex_offsets[] = {0};
+            ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
+          }
           ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
           ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
         }
@@ -272,7 +278,10 @@ namespace iavis
           .old_state = ghi::EResourceState::DepthTarget,
           .new_state = ghi::EResourceState::GeneralRead,
       };
-      ghi::cmd_pipeline_barrier(cmd, {}, {&to_read_barrier, 1});
+      {
+        const ghi::ImageBarrier barriers[] = {to_read_barrier};
+        ghi::cmd_pipeline_barrier(cmd, {}, barriers);
+      }
     }
     else if (scene->context->shadow_map_needs_init)
     {
@@ -287,10 +296,9 @@ namespace iavis
                                                  .new_state = ghi::EResourceState::ColorTarget,
                                              }};
       scene->context->shadow_map_needs_init = false;
-      ghi::cmd_pipeline_barrier(cmd, {}, {shadow_barriers, 2});
+      ghi::cmd_pipeline_barrier(cmd, {}, shadow_barriers);
     }
 
-    // --- MAIN PASS ---
     ghi::ColorAttachment color_attachment{};
     color_attachment.texture = nullptr;
     color_attachment.resolve_target = nullptr;
@@ -307,8 +315,9 @@ namespace iavis
     depth_attachment.load_op_clear = 1;
     depth_attachment.store_op_store = 1;
 
+    const ghi::ColorAttachment main_colors[] = {color_attachment};
     ghi::RenderingInfo rendering_info{
-        .width = w, .height = h, .color_attachments = {&color_attachment, 1}, .depth_attachment = &depth_attachment};
+        .width = w, .height = h, .color_attachments = main_colors, .depth_attachment = &depth_attachment};
 
     ghi::cmd_begin_rendering(scene->context->device, cmd, rendering_info);
 
@@ -317,7 +326,8 @@ namespace iavis
 
     ghi::cmd_begin_pipeline(cmd, scene->context->main_pass_pipeline);
 
-    ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->main_pass_pipeline, scene->global_descriptor_table, {});
+    ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->main_pass_pipeline, scene->global_descriptor_table,
+                                   Span<const u32>{});
     ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->main_pass_pipeline,
                                                scene->context->per_frame_descriptor_table);
 
@@ -332,7 +342,11 @@ namespace iavis
         const auto &entity = scene->entities[scene->sorted_entities[i]];
         if (entity.geometry_data != current_geometry)
         {
-          ghi::cmd_bind_vertex_buffers(cmd, 0, {current_geometry->vertex_buffer}, {0});
+          {
+            const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
+            const u64 vertex_offsets[] = {0};
+            ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
+          }
           ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
           ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
 
@@ -345,7 +359,9 @@ namespace iavis
 
       if (current_instance_count > 0)
       {
-        ghi::cmd_bind_vertex_buffers(cmd, 0, {current_geometry->vertex_buffer}, {0});
+        const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
+        const u64 vertex_offsets[] = {0};
+        ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
         ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
         ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
       }

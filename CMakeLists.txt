@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.28)
 
 project(IAVis)
 enable_testing()
@@ -10,6 +10,15 @@ else ()
 endif ()
 
 set(IAVis_ROOT "${CMAKE_CURRENT_LIST_DIR}" CACHE INTERNAL "")
+
+if(NOT CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS)
+  get_filename_component(_iavis_clang_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  if(EXISTS "${_iavis_clang_bin}/clang-scan-deps${CMAKE_EXECUTABLE_SUFFIX}")
+    set(CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS
+        "${_iavis_clang_bin}/clang-scan-deps${CMAKE_EXECUTABLE_SUFFIX}"
+        CACHE FILEPATH "Clang module dependency scanner" FORCE)
+  endif()
+endif()
 
 if (TARGET libauxid)
     message(STATUS "IAVis: Using external LibAuxid provided by parent project")

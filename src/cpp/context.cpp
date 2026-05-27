@@ -7,70 +7,68 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <iavis_internal.hpp>
+module;
+
+#include <auxid/macros.hpp>
+#include <utility>
+
+#include <glm/gtc/matrix_transform.hpp>
+
+module iavis;
+
+import auxid;
+import iavis.internal;
 
 namespace iavis
 {
   auto create_context(const ContextCreateInfo &create_info) -> Result<Context>
   {
-    HeapAllocator alloc;
-    void *mem = alloc.alloc(sizeof(Context_T), alignof(Context_T));
+    au::memory::HeapAllocator alloc;
+    void *mem = alloc.try_alloc(sizeof(Context_T), alignof(Context_T));
     if (!mem)
       return fail("failed to allocate context");
 
     const auto context = new (mem) Context_T();
+    ContextDeleter deleter{.alloc = alloc};
 
-    auto result = Box<Context_T, Deleter_Context_T<HeapAllocator>>(context, Deleter_Context_T<HeapAllocator>());
-
-    AU_TRY_VAR(device, ghi::create_device({
-                           .app_name = "IAVis",
-                           .validation_enabled = create_info.debug_mode,
-                           .surface_width = create_info.surface_width,
-                           .surface_height = create_info.surface_height,
-                           .surface_creation_callback = create_info.surface_creation_callback,
-                           .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
-                           .max_sampled_images = create_info.max_textures + 10,
-                       }));
-    context->device = device;
+    const auto device_res = ghi::create_device({
+        .app_name = "IAVis",
+        .validation_enabled = create_info.debug_mode,
+        .surface_width = create_info.surface_width,
+        .surface_height = create_info.surface_height,
+        .surface_creation_callback = create_info.surface_creation_callback,
+        .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
+        .max_sampled_images = create_info.max_textures + 10,
+    });
+    if (device_res.is_err())
+    {
+      deleter(context);
+      return fail(std::move(device_res.unwrap_err()));
+    }
+    context->device = device_res.unwrap();
     context->max_textures = create_info.max_textures;
     context->max_materials = create_info.max_materials;
     context->max_instances = create_info.max_instances;
 
     context->per_frame_data.shadow_bias = 0.005f;
 
-    AU_TRY_DISCARD(ghi::utils::initialize(context->device));
+    if (const auto init_res = ghi::utils::initialize(context->device); init_res.is_err())
+    {
+      deleter(context);
+      return fail(std::move(init_res.unwrap_err()));
+    }
 
-    AU_TRY_DISCARD(create_pipelines(result));
+    auto result = Box<Context_T, ContextDeleter>(context, deleter);
+
+    if (const auto pipeline_res = create_pipelines(result); pipeline_res.is_err())
+    {
+      return fail(std::move(pipeline_res.unwrap_err()));
+    }
 
     set_projection_matrix(result, glm::mat4(1.0f));
     set_view_matrix(result, glm::mat4(1.0f));
 
     return result;
-  }
-
-  auto __internal_destroy_context(HeapAllocator *allocator, Context_T *context) -> void
-  {
-    ghi::wait_idle(context->device);
-
-    ghi::destroy_pipeline(context->device, context->main_pass_pipeline);
-    ghi::destroy_pipeline(context->device, context->shadow_pass_pipeline);
-
-    if (context->shadow_map)
-      ghi::destroy_images(context->device, {context->shadow_map});
-    if (context->shadow_dummy_color)
-      ghi::destroy_images(context->device, {context->shadow_dummy_color});
-    if (context->shadow_sampler)
-      ghi::destroy_samplers(context->device, {context->shadow_sampler});
-
-    ghi::destroy_binding_layouts(context->device, {context->global_ubo_layout, context->per_frame_ubo_layout});
-    ghi::destroy_buffers(context->device, {context->per_frame_ubo, context->instance_ssbo});
-
-    ghi::utils::shutdown(context->device);
-
-    ghi::destroy_device(context->device);
-
-    context->~Context_T();
-    allocator->free(context, sizeof(Context_T), alignof(Context_T));
   }
 
   auto get_surface_size(const Context &context) -> Pair<u32, u32>
@@ -123,7 +121,6 @@ namespace iavis
 
     if (index == 0)
     {
-      // Simple shadow mapping configuration for the first light
       glm::mat4 light_projection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 100.0f);
       light_projection[1][1] *= -1; // Vulkan Y-flip
       glm::mat4 light_view = glm::lookAt(position, target, glm::vec3(0.0f, 1.0f, 0.0f));

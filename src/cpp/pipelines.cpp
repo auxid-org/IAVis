@@ -7,7 +7,17 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <iavis_internal.hpp>
+module;
+
+#include <auxid/macros.hpp>
+#include <utility>
+
+#include <glm/glm.hpp>
+
+module iavis;
+
+import auxid;
+import iavis.internal;
 
 namespace iavis
 {
@@ -249,69 +259,80 @@ void main() {
 
   auto create_pipelines(Context &context) -> Result<void>
   {
-    AU_TRY_DISCARD(ghi::create_buffers(context->device,
-                                       {
-                                           ghi::BufferDesc{
-                                               .size_bytes = sizeof(PerFrameUBO),
-                                               .usage = ghi::EBufferUsage::FrameBoundUniform,
-                                               .cpu_visible = true,
-                                           },
-                                           ghi::BufferDesc{
-                                               .size_bytes = sizeof(InstanceData) * context->max_instances,
-                                               .usage = ghi::EBufferUsage::FrameBoundStorage,
-                                               .cpu_visible = true,
-                                           },
-                                       },
-                                       {&context->per_frame_ubo, &context->instance_ssbo}));
-
-    AU_TRY_DISCARD(ghi::create_binding_layouts(
-        context->device,
+    const ghi::BufferDesc buffer_descs[] = {
         {
-            {
-                ghi::BindingLayoutEntry{
-                    .binding = 0,
-                    .count = context->max_textures,
-                    .visibility = ghi::EShaderStage::Fragment,
-                    .type = ghi::EDescriptorType::CombinedImageSampler,
-                },
-                ghi::BindingLayoutEntry{
-                    .binding = 1,
-                    .count = 1,
-                    .visibility = ghi::EShaderStage::Fragment,
-                    .type = ghi::EDescriptorType::StorageBuffer,
-                },
-                ghi::BindingLayoutEntry{
-                    .binding = 2,
-                    .count = 1,
-                    .visibility = ghi::EShaderStage::Fragment,
-                    .type = ghi::EDescriptorType::CombinedImageSampler,
-                },
-            },
-            {
-                ghi::BindingLayoutEntry{
-                    .binding = 0,
-                    .count = 1,
-                    .visibility = static_cast<ghi::EShaderStage>(static_cast<u32>(ghi::EShaderStage::Vertex) |
-                                                                 static_cast<u32>(ghi::EShaderStage::Fragment)),
-                    .type = ghi::EDescriptorType::UniformBuffer,
-                },
-                ghi::BindingLayoutEntry{
-                    .binding = 1,
-                    .count = 1,
-                    .visibility = ghi::EShaderStage::Vertex,
-                    .type = ghi::EDescriptorType::StorageBuffer,
-                },
-            },
+            .size_bytes = sizeof(PerFrameUBO),
+            .usage = ghi::EBufferUsage::FrameBoundUniform,
+            .cpu_visible = true,
         },
-        {&context->global_ubo_layout, &context->per_frame_ubo_layout}));
+        {
+            .size_bytes = sizeof(InstanceData) * context->max_instances,
+            .usage = ghi::EBufferUsage::FrameBoundStorage,
+            .cpu_visible = true,
+        },
+    };
+    ghi::Buffer *buffer_outs[] = {&context->per_frame_ubo, &context->instance_ssbo};
+    AU_TRY_DISCARD(ghi::create_buffers(context->device, buffer_descs, buffer_outs));
 
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, true, context->per_frame_ubo_layout,
-                                                 {&context->per_frame_descriptor_table}));
+    const ghi::BindingLayoutEntry global_layout_entries[] = {
+        {
+            .binding = 0,
+            .count = context->max_textures,
+            .visibility = ghi::EShaderStage::Fragment,
+            .type = ghi::EDescriptorType::CombinedImageSampler,
+        },
+        {
+            .binding = 1,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Fragment,
+            .type = ghi::EDescriptorType::StorageBuffer,
+        },
+        {
+            .binding = 2,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Fragment,
+            .type = ghi::EDescriptorType::CombinedImageSampler,
+        },
+    };
+    const ghi::BindingLayoutEntry per_frame_layout_entries[] = {
+        {
+            .binding = 0,
+            .count = 1,
+            .visibility = static_cast<ghi::EShaderStage>(static_cast<u32>(ghi::EShaderStage::Vertex) |
+                                                          static_cast<u32>(ghi::EShaderStage::Fragment)),
+            .type = ghi::EDescriptorType::UniformBuffer,
+        },
+        {
+            .binding = 1,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Vertex,
+            .type = ghi::EDescriptorType::StorageBuffer,
+        },
+    };
+    const Span<const ghi::BindingLayoutEntry> layout_entry_sets[] = {global_layout_entries, per_frame_layout_entries};
+    ghi::BindingLayout *layout_outs[] = {&context->global_ubo_layout, &context->per_frame_ubo_layout};
+    AU_TRY_DISCARD(ghi::create_binding_layouts(context->device, layout_entry_sets, layout_outs));
+
+    ghi::DescriptorTable *per_frame_table_out[] = {&context->per_frame_descriptor_table};
+    AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, true, context->per_frame_ubo_layout, per_frame_table_out));
 
     AU_TRY_VAR(main_pass_vertex_shader, ghi::utils::create_shader_from_glsl(context->device, MAIN_PASS_VERTEX_SHADER,
                                                                             ghi::EShaderStage::Vertex));
     AU_TRY_VAR(main_pass_fragment_shader, ghi::utils::create_shader_from_glsl(
                                               context->device, MAIN_PASS_FRAGMENT_SHADER, ghi::EShaderStage::Fragment));
+
+    const ghi::BindingLayout main_binding_layouts[] = {context->global_ubo_layout, context->per_frame_ubo_layout};
+    const ghi::VertexInputBinding main_vertex_bindings[] = {
+        {
+            .binding = 0,
+            .stride = sizeof(GeometryVertex),
+            .input_rate = ghi::EInputRate::Vertex,
+        },
+    };
+    const ghi::VertexInputAttribute main_vertex_attributes[] = {
+        {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
+        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(glm::vec4)},
+    };
 
     AU_TRY_VAR(main_pass_pipeline,
                ghi::create_graphics_pipeline(
@@ -320,25 +341,11 @@ void main() {
                        .vertex_shader = main_pass_vertex_shader,
                        .fragment_shader = main_pass_fragment_shader,
 
-                       .cull_mode = ghi::ECullMode::Back, // Flipped to Back due to Vulkan Y-flip in projection
+                       .cull_mode = ghi::ECullMode::Back,
 
-                       .binding_layouts = {context->global_ubo_layout, context->per_frame_ubo_layout},
-                       .vertex_bindings =
-                           {
-                               {
-                                   .binding = 0,
-                                   .stride = sizeof(GeometryVertex),
-                                   .input_rate = ghi::EInputRate::Vertex,
-                               },
-                           },
-                       .vertex_attributes =
-                           {
-                               {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
-                               {.location = 1,
-                                .binding = 0,
-                                .format = ghi::EFormat::R32G32B32A32Float,
-                                .offset = sizeof(glm::vec4)},
-                           },
+                       .binding_layouts = main_binding_layouts,
+                       .vertex_bindings = main_vertex_bindings,
+                       .vertex_attributes = main_vertex_attributes,
                    }));
     context->main_pass_pipeline = main_pass_pipeline;
 
@@ -350,6 +357,20 @@ void main() {
 
     const ghi::EFormat shadow_color_format = ghi::EFormat::R8G8B8A8Unorm;
 
+    const ghi::EFormat shadow_color_formats[] = {shadow_color_format};
+    const ghi::BindingLayout shadow_binding_layouts[] = {context->global_ubo_layout, context->per_frame_ubo_layout};
+    const ghi::VertexInputBinding shadow_vertex_bindings[] = {
+        {
+            .binding = 0,
+            .stride = sizeof(GeometryVertex),
+            .input_rate = ghi::EInputRate::Vertex,
+        },
+    };
+    const ghi::VertexInputAttribute shadow_vertex_attributes[] = {
+        {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
+        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(glm::vec4)},
+    };
+
     AU_TRY_VAR(shadow_pass_pipeline,
                ghi::create_graphics_pipeline(
                    context->device,
@@ -358,71 +379,71 @@ void main() {
                        .fragment_shader = shadow_pass_fragment_shader,
 
                        .depth_target_format = ghi::EFormat::D32Sfloat,
-                       .color_target_formats = {&shadow_color_format, 1},
+                       .color_target_formats = shadow_color_formats,
                        .enable_depth_test = true,
-                       .cull_mode = ghi::ECullMode::Back, // or Front for peter panning
+                       .cull_mode = ghi::ECullMode::Back,
                        .blend_mode = ghi::EBlendMode::Opaque,
 
-                       .binding_layouts = {context->global_ubo_layout, context->per_frame_ubo_layout},
-                       .vertex_bindings =
-                           {
-                               {
-                                   .binding = 0,
-                                   .stride = sizeof(GeometryVertex),
-                                   .input_rate = ghi::EInputRate::Vertex,
-                               },
-                           },
-                       .vertex_attributes =
-                           {
-                               {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
-                               {.location = 1,
-                                .binding = 0,
-                                .format = ghi::EFormat::R32G32B32A32Float,
-                                .offset = sizeof(glm::vec4)},
-                           },
+                       .binding_layouts = shadow_binding_layouts,
+                       .vertex_bindings = shadow_vertex_bindings,
+                       .vertex_attributes = shadow_vertex_attributes,
                    }));
     context->shadow_pass_pipeline = shadow_pass_pipeline;
 
-    ghi::destroy_shaders(context->device, {main_pass_vertex_shader, main_pass_fragment_shader,
-                                           shadow_pass_vertex_shader, shadow_pass_fragment_shader});
+    const ghi::Shader shaders[] = {main_pass_vertex_shader, main_pass_fragment_shader, shadow_pass_vertex_shader,
+                                   shadow_pass_fragment_shader};
+    ghi::destroy_shaders(context->device, shaders);
 
     ghi::ImageDesc shadow_map_desc{.width = 2048,
                                    .height = 2048,
                                    .format = ghi::EFormat::D32Sfloat,
                                    .usage = ghi::EImageUsage::DepthTarget | ghi::EImageUsage::Sampled,
                                    .debug_name = "ShadowMap"};
-    AU_TRY_DISCARD(ghi::create_images(context->device, {&shadow_map_desc, 1}, {&context->shadow_map}));
+    {
+      const ghi::ImageDesc shadow_map_descs[] = {shadow_map_desc};
+      ghi::Image *shadow_map_outs[] = {&context->shadow_map};
+      AU_TRY_DISCARD(ghi::create_images(context->device, shadow_map_descs, shadow_map_outs));
+    }
 
     ghi::ImageDesc shadow_dummy_color_desc{.width = 2048,
                                            .height = 2048,
                                            .format = ghi::EFormat::R8G8B8A8Unorm,
                                            .usage = ghi::EImageUsage::ColorTarget,
                                            .debug_name = "ShadowDummyColor"};
-    AU_TRY_DISCARD(ghi::create_images(context->device, {&shadow_dummy_color_desc, 1}, {&context->shadow_dummy_color}));
+    {
+      const ghi::ImageDesc shadow_dummy_descs[] = {shadow_dummy_color_desc};
+      ghi::Image *shadow_dummy_outs[] = {&context->shadow_dummy_color};
+      AU_TRY_DISCARD(ghi::create_images(context->device, shadow_dummy_descs, shadow_dummy_outs));
+    }
 
     ghi::SamplerDesc shadow_sampler_desc{.linear_filter = 1, .repeat_uv = 0, .debug_name = "ShadowSampler"};
-    AU_TRY_DISCARD(ghi::create_samplers(context->device, {&shadow_sampler_desc, 1}, {&context->shadow_sampler}));
+    {
+      const ghi::SamplerDesc shadow_sampler_descs[] = {shadow_sampler_desc};
+      ghi::Sampler *shadow_sampler_outs[] = {&context->shadow_sampler};
+      AU_TRY_DISCARD(ghi::create_samplers(context->device, shadow_sampler_descs, shadow_sampler_outs));
+    }
 
-    ghi::update_descriptor_tables(context->device, {
-                                                       {
-                                                           .table = context->per_frame_descriptor_table,
-                                                           .binding = 0,
-                                                           .array_element = 0,
+    const ghi::DescriptorUpdate per_frame_updates[] = {
+        {
+            .table = context->per_frame_descriptor_table,
+            .binding = 0,
+            .array_element = 0,
 
-                                                           .buffer = context->per_frame_ubo,
-                                                           .buffer_offset = 0,
-                                                           .buffer_range = 0,
-                                                       },
-                                                       {
-                                                           .table = context->per_frame_descriptor_table,
-                                                           .binding = 1,
-                                                           .array_element = 0,
+            .buffer = context->per_frame_ubo,
+            .buffer_offset = 0,
+            .buffer_range = 0,
+        },
+        {
+            .table = context->per_frame_descriptor_table,
+            .binding = 1,
+            .array_element = 0,
 
-                                                           .buffer = context->instance_ssbo,
-                                                           .buffer_offset = 0,
-                                                           .buffer_range = 0,
-                                                       },
-                                                   });
+            .buffer = context->instance_ssbo,
+            .buffer_offset = 0,
+            .buffer_range = 0,
+        },
+    };
+    ghi::update_descriptor_tables(context->device, per_frame_updates);
 
     return {};
   }
