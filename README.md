@@ -4,12 +4,19 @@
   <br/>
 
   <img src="https://img.shields.io/badge/standard-C%2B%2B20-darkred.svg" alt="C++ Standard"/>
-  <img src="https://img.shields.io/badge/compiler-MSVC | Clang-darkgreen.svg" alt="Compiler"/>
+  <img src="https://img.shields.io/badge/compiler-MSVC | Clang | GCC-darkgreen.svg" alt="Compiler"/>
 
   <p style="padding-top: 0.2rem;">
     <b>IAVis: IA Real-Time Visualization Library</b>
   </p>
 </div>
+
+> [!NOTE]
+> IAVis has been migrated to a module-only API.
+>
+> If you're a current license holder, you should have received an email from IASoft detailing the changes, alongside a full migration guide, a repository link for header-only API security updates and a rationale for this decision.
+>
+> If you have (or previously held) a license to this library but didn't recieve the email, please raise a support ticket through IASoft Client Dashboard!
 
 IAVis is a Vulkan-based real-time visualization library for scientific applications.
 
@@ -57,10 +64,11 @@ target_link_libraries(my_app PRIVATE IAVis)
 Here is a minimal example using SDL3 to create a window and render a rotating cube:
 
 ```cpp
-#include <iavis/iavis.hpp>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <glm/gtc/matrix_transform.hpp>
+
+import iavis;
 
 int main(int argc, char *argv[]) {
     SDL_Init(SDL_INIT_VIDEO);

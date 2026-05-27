@@ -7,27 +7,13 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#pragma once
+export module iavis.definitions;
 
-#include <auxid/auxid.hpp>
-#include <auxid/containers/pair.hpp>
-#include <auxid/memory/box.hpp>
+import auxid;
 
-#include <glm/glm.hpp>
-
-namespace iavis
+export namespace iavis
 {
   using namespace au;
-  using namespace au::memory;
-
-  struct Context_T;
-  struct Scene_T;
-
-  auto __internal_destroy_context(HeapAllocator *allocator, Context_T *context) -> void;
-  auto __internal_destroy_scene(HeapAllocator *allocator, Scene_T *scene) -> void;
-
-  AU_DECLARE_CUSTOM_DELETER(Context_T, __internal_destroy_context);
-  AU_DECLARE_CUSTOM_DELETER(Scene_T, __internal_destroy_scene);
 
   // -----------------------------------------------------------------------------
   // Enums

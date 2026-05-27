@@ -7,8 +7,11 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#include <auxid/containers/vec.hpp>
-#include <iavis/iavis.hpp>
+#include <auxid/macros.hpp>
+
+import auxid;
+import iavis;
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <glm/glm.hpp>
@@ -16,6 +19,8 @@
 
 namespace iavis
 {
+  using namespace au;
+
   auto main() -> Result<void>
   {
     auto &logger = auxid::get_thread_logger();
@@ -36,13 +41,13 @@ namespace iavis
     SDL_Window *window{};
 
     if (!SDL_Init(SDL_INIT_VIDEO))
-      return fail("failed to initialize SDL '%s'", SDL_GetError());
+      return fail("failed to initialize SDL '{}'", SDL_GetError());
 
     window = SDL_CreateWindow("IAVis Unlit Cube", init_info.surface_width, init_info.surface_height,
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
 
     if (!window)
-      return fail("failed to create SDL window '%s'", SDL_GetError());
+      return fail("failed to create SDL window '{}'", SDL_GetError());
 
     init_info.surface_creation_callback_user_data = window;
 
@@ -63,14 +68,11 @@ namespace iavis
     const auto cube = iavis::get_cube_geometry(scene);
     AU_TRY_VAR(entity, iavis::add_entity(scene, cube, material));
 
-    // Zero lights -> unlit rendering
     iavis::set_light_count(instance, 0);
 
     logger.info("successfully initialized the engine for unlit cube");
 
     bool running = true;
-    f32 delta_time = 0.0f;
-    f32 last_frame = 0.0f;
     while (running)
     {
       SDL_Event event;
@@ -82,8 +84,6 @@ namespace iavis
       }
 
       const auto current_frame = static_cast<f32>(SDL_GetTicks()) / 1000.0f;
-      delta_time = current_frame - last_frame;
-      last_frame = current_frame;
 
       iavis::set_entity_transform(
           scene, entity,
@@ -103,11 +103,14 @@ namespace iavis
 
 int main(int argc, char *argv[])
 {
+  AU_UNUSED(argc);
+  AU_UNUSED(argv);
+
   au::auxid::MainThreadGuard _thread_guard;
 
-  if (const auto res = iavis::main(); !res)
+  if (const auto res = iavis::main(); res.is_err())
   {
-    au::auxid::get_thread_logger().error("%s", res.error().c_str());
+    au::auxid::get_thread_logger().error("{}", res.unwrap_err());
     return -1;
   }
 

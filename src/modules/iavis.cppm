@@ -7,15 +7,19 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
-#pragma once
+module;
 
-#include <iavis/definitions.hpp>
+#include <glm/glm.hpp>
 
-namespace iavis
+export module iavis;
+
+import auxid;
+
+export import iavis.definitions;
+export import iavis.internal;
+
+export namespace iavis
 {
-  using Context = Box<Context_T, Deleter_Context_T<HeapAllocator>>;
-  using Scene = Box<Scene_T, Deleter_Scene_T<HeapAllocator>>;
-
   /*
    * @brief Creates a rendering context from the supplied creation parameters.
    * @param create_info Configuration for the context (surface, debug mode, callbacks).
@@ -194,14 +198,20 @@ namespace iavis
    * @param scene Scene used to resolve cached built-in resources.
    * @return Default texture handle.
    */
-  inline auto get_default_texture(Scene &scene) -> Texture;
+  inline auto get_default_texture(Scene &scene) -> Texture
+  {
+    return DEFAULT_TEXTURE;
+  }
 
   /*
    * @brief Returns the blank / neutral texture handle for the scene.
    * @param scene Scene used to resolve cached built-in resources.
    * @return Blank texture handle.
    */
-  inline auto get_blank_texture(Scene &scene) -> Texture;
+  inline auto get_blank_texture(Scene &scene) -> Texture
+  {
+    return BLANK_TEXTURE;
+  }
 
   /*
    * @brief Removes a texture from the scene and releases associated resources.
@@ -225,14 +235,20 @@ namespace iavis
    * @param scene Scene used to resolve cached built-in resources.
    * @return Default material handle.
    */
-  inline auto get_default_material(Scene &scene) -> Material;
+  inline auto get_default_material(Scene &scene) -> Material
+  {
+    return DEFAULT_MATERIAL;
+  }
 
   /*
    * @brief Returns the blank / neutral material handle for the scene.
    * @param scene Scene used to resolve cached built-in resources.
    * @return Blank material handle.
    */
-  inline auto get_blank_material(Scene &scene) -> Material;
+  inline auto get_blank_material(Scene &scene) -> Material
+  {
+    return BLANK_MATERIAL;
+  }
 
   /*
    * @brief Removes a material from the scene.
@@ -267,28 +283,16 @@ namespace iavis
    * @return Nothing.
    */
   auto set_entity_transform(Scene &scene, Entity entity, const glm::mat4 &transform_matrix) -> void;
-
-  inline auto get_default_texture(Scene &scene) -> Texture
-  {
-    return DEFAULT_TEXTURE;
-  }
-
-  inline auto get_blank_texture(Scene &scene) -> Texture
-  {
-    return BLANK_TEXTURE;
-  }
-
-  inline auto get_default_material(Scene &scene) -> Material
-  {
-    return DEFAULT_MATERIAL;
-  }
-
-  inline auto get_blank_material(Scene &scene) -> Material
-  {
-    return BLANK_MATERIAL;
-  }
 } // namespace iavis
 
 #if !defined(IAVIS_DONT_ALIAS_TO_VIS)
 namespace vis = iavis;
 #endif
+
+namespace iavis
+{
+  auto create_pipelines(Context &context) -> Result<void>;
+  auto create_default_geometries(Scene &scene) -> Result<void>;
+  auto create_default_textures_and_materials(Scene &scene) -> Result<void>;
+  auto update_resources(Scene &scene) -> void;
+}
