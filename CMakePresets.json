@@ -61,7 +61,7 @@
     },
     {
       "name": "IAVis-x64-windows",
-      "displayName": "IAVis Windows x64 (Visual Studio 2022)",
+      "displayName": "IAVis Windows x64 (Visual Studio 2026)",
       "inherits": "x64-windows",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
@@ -70,7 +70,7 @@
     },
     {
       "name": "IAVis-arm64-windows",
-      "displayName": "IAVis Windows ARM64 (Visual Studio 2022)",
+      "displayName": "IAVis Windows ARM64 (Visual Studio 2026)",
       "inherits": "arm64-windows",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
