@@ -27,6 +27,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxfixes-dev libwayland-dev libxkbcommon-dev libxss-dev libxtst-dev libvulkan-dev
 
+      - name: Install Clang 20
+        run: |
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 20
+          sudo ln -sf /usr/bin/clang-20   /usr/bin/clang
+          sudo ln -sf /usr/bin/clang++-20 /usr/bin/clang++
+          clang --version
+          clang++ --version
+
       - name: Configure
         run: cmake --preset ${{ matrix.target }}
 
@@ -40,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [IAVis-x64-windows]
+        target: [IAVis-x64-windows-msvc]
 
     steps:
       - uses: actions/checkout@v4
