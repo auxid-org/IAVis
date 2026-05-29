@@ -8,14 +8,13 @@
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
 #include <auxid/macros.hpp>
-
-import auxid;
-import iavis;
-
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+
+import auxid;
+import iavis;
 
 namespace iavis
 {
