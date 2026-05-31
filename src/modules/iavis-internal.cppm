@@ -7,6 +7,12 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
+/**
+ * @file iavis-internal.cppm
+ * @brief Opaque context/scene handles and internal GPU state (implementation details hidden from the public index).
+ * @module iavis.internal
+ */
+
 module;
 
 #include <cstring>
@@ -25,6 +31,8 @@ import iavis.definitions;
 export namespace iavis
 {
   using namespace au;
+
+  /** @cond INTERNAL */
 
   constexpr u32 MAX_TEXTURES = 1000;
   constexpr u32 MAX_MATERIALS = 1000;
@@ -171,8 +179,19 @@ export namespace iavis
     void operator()(Scene_T *scene) const noexcept;
   };
 
+  /** @endcond */
+
+  /**
+   * @brief Opaque owning handle for a rendering context (Vulkan device, pipelines, per-frame state).
+   */
   using Context = au::Box<Context_T, ContextDeleter>;
+
+  /**
+   * @brief Opaque owning handle for a scene (geometries, materials, textures, entities).
+   */
   using Scene = au::Box<Scene_T, SceneDeleter>;
+
+  /** @cond INTERNAL */
 
   inline auto ContextDeleter::operator()(Context_T *context) const noexcept -> void
   {
@@ -248,5 +267,7 @@ export namespace iavis
     scene->~Scene_T();
     alloc.free(scene, sizeof(Scene_T), alignof(Scene_T));
   }
+
+  /** @endcond */
 
 } // namespace iavis

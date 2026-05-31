@@ -1,0 +1,38 @@
+site_name: IAVis
+site_description: Vulkan-based real-time visualization library for scientific applications
+docs_dir: docs
+use_directory_urls: true
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - content.code.copy
+
+plugins:
+  - search
+  - mkdoxy:
+      projects:
+        iavis:
+          src-dirs: ../src/modules ../src/cpp
+          full-doc: true
+          doxy-cfg-file: ../Doxyfile
+          doxy-cfg:
+            FILE_PATTERNS: "*.cppm *.cpp"
+            RECURSIVE: NO
+            EXTRACT_ALL: NO
+            INTERNAL_DOCS: NO
+            BUILTIN_STL_SUPPORT: YES
+            MARKDOWN_SUPPORT: YES
+
+nav:
+  - Home: index.md
+  - API Reference:
+      - Overview: iavis/links.md
+      - Module Interface: iavis/iavis_8cppm.md
+      - Definitions: iavis/iavis-definitions_8cppm.md
+      - iavis Namespace: iavis/namespaceiavis.md
+      - Namespaces: iavis/namespaces.md
+      - Classes: iavis/classes.md
+      - Namespace Functions: iavis/namespace_member_functions.md
+      - Files: iavis/files.md

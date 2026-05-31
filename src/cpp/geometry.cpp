@@ -7,6 +7,11 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
+/**
+ * @file geometry.cpp
+ * @brief Custom geometry upload and built-in primitive meshes.
+ */
+
 module;
 
 #include <auxid/macros.hpp>
@@ -126,6 +131,7 @@ namespace iavis
   const Vec<u32> CUBE_INDICES = {0,  1,  2,  2,  3,  0,  4,  5,  6,  6,  7,  4,  8,  9,  10, 10, 11, 8,
                                  12, 13, 14, 14, 15, 12, 16, 17, 18, 18, 19, 16, 20, 21, 22, 22, 23, 20};
 
+  /** @cond INTERNAL */
   void generate_cylinder(f32 radius, f32 height, u32 sector_count, Vec<GeometryVertex> &out_vertices,
                          Vec<u32> &out_indices)
   {
@@ -239,4 +245,5 @@ namespace iavis
 
     return {};
   }
+  /** @endcond */
 } // namespace iavis

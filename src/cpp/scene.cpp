@@ -7,6 +7,11 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
+/**
+ * @file scene.cpp
+ * @brief Scene creation, frame rendering, and GPU resource updates.
+ */
+
 module;
 
 #include <algorithm>
@@ -88,6 +93,7 @@ namespace iavis
     return result;
   }
 
+  /** @cond INTERNAL */
   auto update_resources(Scene &scene) -> void
   {
     if AU_UNLIKELY (!scene->dirty_textures.empty())
@@ -124,6 +130,7 @@ namespace iavis
       scene->dirty_materials.clear();
     }
   }
+  /** @endcond */
 
   auto render_scene(Scene &scene) -> void
   {
