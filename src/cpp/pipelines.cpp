@@ -7,6 +7,11 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
 
+/**
+ * @file pipelines.cpp
+ * @brief Vulkan pipeline and shader setup for main and shadow passes.
+ */
+
 module;
 
 #include <auxid/macros.hpp>
@@ -257,6 +262,7 @@ void main() {
 }
 )";
 
+  /** @cond INTERNAL */
   auto create_pipelines(Context &context) -> Result<void>
   {
     const ghi::BufferDesc buffer_descs[] = {
@@ -447,4 +453,5 @@ void main() {
 
     return {};
   }
+  /** @endcond */
 } // namespace iavis

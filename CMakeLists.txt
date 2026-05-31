@@ -32,6 +32,8 @@ endif ()
 
 auxid_setup_project()
 
+include(cmake/docs.cmake)
+
 option(IAVis_BUILD_EXAMPLES "Build examples" ${IAVis_IS_TOP_LEVEL})
 
 include(cmake/find_deps.cmake)
