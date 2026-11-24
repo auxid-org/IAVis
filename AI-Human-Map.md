@@ -8,13 +8,13 @@ This file records which parts of IAVis were written by people and which by AI, a
 
 | | Human | Claude Opus 5.5 | All AI |
 | --- | --- | --- | --- |
-| Whole repository, 3,224 lines | **87.2%** | 12.8% | **12.8%** |
+| Whole repository, 3,220 lines | **87.0%** | 13.0% | **13.0%** |
 | Library only, 1,812 lines | **100.0%** | 0.0% | **0.0%** |
-| AI commits | | 6 | 6 |
+| AI commits | | 7 | 7 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
-These numbers follow moved and copied lines back to their source. Without that, AI is 13.0% of the repository instead of 12.8%.
+These numbers follow moved and copied lines back to their source. Without that, AI is 13.1% of the repository instead of 13.0%.
 
 ## By area
 
@@ -23,9 +23,9 @@ These numbers follow moved and copied lines back to their source. Without that, 
 | Library | 1,812 | 1,812 (100.0%) | 0 (0.0%) | 10 of 10 |
 | Examples | 344 | 338 (98.3%) | 6 (1.7%) | 1 of 5 |
 | Build files and presets | 300 | 296 (98.7%) | 4 (1.3%) | 9 of 10 |
-| CI, tools and config | 497 | 230 (46.3%) | 267 (53.7%) | 6 of 9 |
+| CI, tools and config | 493 | 222 (45.0%) | 271 (55.0%) | 6 of 9 |
 | README and docs | 271 | 135 (49.8%) | 136 (50.2%) | 2 of 4 |
-| **Total** | 3,224 | 2,811 (87.2%) | 413 (12.8%) | 28 of 38 |
+| **Total** | 3,220 | 2,803 (87.0%) | 417 (13.0%) | 28 of 38 |
 
 ## Files with AI-written lines
 
@@ -50,7 +50,7 @@ Each count is the number of lines that survive today. The few human lines in fil
 
 | File | Lines | Human | Claude Opus 5.5 |
 | --- | --- | --- | --- |
-| [.github/workflows/ci.yaml](.github/workflows/ci.yaml) | 78 | 64 (82%) | 14 |
+| [.github/workflows/ci.yaml](.github/workflows/ci.yaml) | 74 | 56 (76%) | 18 |
 | [.gitmodules](.gitmodules) | 4 | 3 (75%) | 1 |
 | [tools/authorship_map.py](tools/authorship_map.py) | 252 | 0 (0%) | 252 |
 
@@ -77,6 +77,7 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `1461566` | 2026-11-25 | Claude Opus 5.5 | Claude | [FIX]: CI - Use The Vulkan Headers On Windows |
 | `d31fff1` | 2026-11-24 | Claude Opus 5.5 | Claude | [MAINTAIN]: Rewrite README, Update Docs Pages |
 | `3baf641` | 2026-11-24 | Claude Opus 5.5 | Claude | [CI]: Add tools/authorship_map.py And Its Check, Build At C++20 And C++23 |
 | `bd8b209` | 2026-11-24 | Claude Opus 5.5 | Claude | [BUILD]: Pin Dependencies, Fetch IAGHI From IASoft-PVT-LTD |
