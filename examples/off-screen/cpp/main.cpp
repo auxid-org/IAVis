@@ -97,7 +97,7 @@ int main(int argc, char *argv[])
 
   if (const auto res = iavis::main(); res.is_err())
   {
-    au::auxid::get_thread_logger().error("{}", res.unwrap_err());
+    au::auxid::get_thread_logger().error("{}", res.unwrap_err().describe());
     return -1;
   }
 
