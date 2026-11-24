@@ -70,9 +70,9 @@ namespace iavis
       for (u32 x = 0; x < width; ++x)
       {
         u32 idx = (y * width + x) * 4;
-        u8 b = pixels[idx + 0];
+        u8 r = pixels[idx + 0];
         u8 g = pixels[idx + 1];
-        u8 r = pixels[idx + 2];
+        u8 b = pixels[idx + 2];
         ppm.write(reinterpret_cast<char *>(&r), 1);
         ppm.write(reinterpret_cast<char *>(&g), 1);
         ppm.write(reinterpret_cast<char *>(&b), 1);
