@@ -2,15 +2,15 @@ include(FetchContent)
 
 FetchContent_Declare(
         IAGHI
-        GIT_REPOSITORY https://github.com/I-A-S/IAGHI
-        GIT_TAG        main
+        GIT_REPOSITORY https://github.com/IASoft-PVT-LTD/IAGHI.git
+        GIT_TAG        c839150af7534478dde498356ab1cf4ab11f7df7
         OVERRIDE_FIND_PACKAGE
 )
 
 FetchContent_Declare(
         glm
         GIT_REPOSITORY https://github.com/g-truc/glm
-        GIT_TAG        master
+        GIT_TAG        1.0.3
         OVERRIDE_FIND_PACKAGE
 )
 
@@ -22,7 +22,7 @@ if(IAVis_BUILD_EXAMPLES)
     FetchContent_Declare(
             SDL
             GIT_REPOSITORY https://github.com/libsdl-org/SDL
-            GIT_TAG        main
+            GIT_TAG        release-3.4.20
             OVERRIDE_FIND_PACKAGE
     )
 
