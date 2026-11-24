@@ -3,7 +3,7 @@ include(FetchContent)
 FetchContent_Declare(
         IAGHI
         GIT_REPOSITORY https://github.com/IASoft-PVT-LTD/IAGHI.git
-        GIT_TAG        c839150af7534478dde498356ab1cf4ab11f7df7
+        GIT_TAG        aa2f18c5a3d50201312faff3caabc3151cc12db4
         OVERRIDE_FIND_PACKAGE
 )
 
