@@ -8,15 +8,30 @@ on:
     branches: [ "main" ]
 
 jobs:
-  build-linux:
+  authorship-map:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: AI-Human-Map.md is up to date
+        run: python3 tools/authorship_map.py --check
+
+  build-linux:
+    # apt.llvm.org has no LLVM 20 packages for Ubuntu 26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
         target: [IAVis-x64-linux]
-        
+        std: [20, 23]
+
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,19 +53,22 @@ jobs:
           clang++ --version
 
       - name: Configure
-        run: cmake --preset ${{ matrix.target }}
+        run: cmake --preset ${{ matrix.target }} -DCMAKE_CXX_STANDARD=${{ matrix.std }}
 
       - name: Build
         run: cmake --build --preset ${{ matrix.target }} --config Release
 
   build-windows:
-    runs-on: windows-latest
+    # VS 2026's MSVC 14.51 crashes while building Auxid's modules (C1116), so
+    # stay on the v143 toolset.
+    runs-on: windows-2022
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
         target: [IAVis-x64-windows-msvc]
+        std: [20, 23]
 
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +88,7 @@ jobs:
           echo "VULKAN_SDK=$env:VULKAN_SDK" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Configure
-        run: cmake --preset ${{ matrix.target }}
+        run: cmake --preset ${{ matrix.target }} -DCMAKE_CXX_STANDARD=${{ matrix.std }}
 
       - name: Build
         run: cmake --build --preset ${{ matrix.target }} --config Release
