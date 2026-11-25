@@ -3,9 +3,9 @@
 // Copyright (C) 2026 I-A-S (ias@iasoft.dev)
 // Copyright (C) 2026 IASoft (PVT) LTD (contact@iasoft.dev)
 //
-// This source code is licensed under the PolyForm Noncommercial License 1.0.0.
+// This source code is licensed under the Apache License, Version 2.0.
 // A copy of this license is included in the LICENSE file at the root of this project,
-// and is also available at <https://polyformproject.org/licenses/noncommercial/1.0.0>.
+// and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 #include <auxid/macros.hpp>
 #include <fstream>
@@ -70,9 +70,9 @@ namespace iavis
       for (u32 x = 0; x < width; ++x)
       {
         u32 idx = (y * width + x) * 4;
-        u8 b = pixels[idx + 0];
+        u8 r = pixels[idx + 0];
         u8 g = pixels[idx + 1];
-        u8 r = pixels[idx + 2];
+        u8 b = pixels[idx + 2];
         ppm.write(reinterpret_cast<char *>(&r), 1);
         ppm.write(reinterpret_cast<char *>(&g), 1);
         ppm.write(reinterpret_cast<char *>(&b), 1);
@@ -97,7 +97,7 @@ int main(int argc, char *argv[])
 
   if (const auto res = iavis::main(); res.is_err())
   {
-    au::auxid::get_thread_logger().error("{}", res.unwrap_err());
+    au::auxid::get_thread_logger().error("{}", res.unwrap_err().describe());
     return -1;
   }
 
