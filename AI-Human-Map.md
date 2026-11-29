@@ -6,60 +6,82 @@ This file records which parts of IAVis were written by people and which by AI, a
 
 ## Key stats
 
-| | Human | Claude Opus 5.5 | All AI |
-| --- | --- | --- | --- |
-| Whole repository, 3,220 lines | **87.0%** | 13.0% | **13.0%** |
-| Library only, 1,812 lines | **100.0%** | 0.0% | **0.0%** |
-| AI commits | | 7 | 7 |
+| | Human | Claude Opus 5.5 | Gemini 4 Neon | All AI |
+| --- | --- | --- | --- | --- |
+| Whole repository, 11,993 lines | **23.5%** | 3.5% | 73.1% | **76.5%** |
+| Library only, 10,017 lines | **18.1%** | 0.0% | 81.9% | **81.9%** |
+| AI commits | | 7 | 5 | 12 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
-These numbers follow moved and copied lines back to their source. Without that, AI is 13.1% of the repository instead of 13.0%.
+These numbers follow moved and copied lines back to their source. Without that, AI is 76.7% of the repository instead of 76.5%.
 
 ## By area
 
-| Area | Lines | Human | Claude Opus 5.5 | Files with no AI code commits |
-| --- | --- | --- | --- | --- |
-| Library | 1,812 | 1,812 (100.0%) | 0 (0.0%) | 10 of 10 |
-| Examples | 344 | 338 (98.3%) | 6 (1.7%) | 1 of 5 |
-| Build files and presets | 300 | 296 (98.7%) | 4 (1.3%) | 9 of 10 |
-| CI, tools and config | 493 | 222 (45.0%) | 271 (55.0%) | 6 of 9 |
-| README and docs | 271 | 135 (49.8%) | 136 (50.2%) | 2 of 4 |
-| **Total** | 3,220 | 2,803 (87.0%) | 417 (13.0%) | 28 of 38 |
+| Area | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon | Files with no AI code commits |
+| --- | --- | --- | --- | --- | --- |
+| Library | 10,017 | 1,815 (18.1%) | 0 (0.0%) | 8,202 (81.9%) | 10 of 19 |
+| Examples | 344 | 338 (98.3%) | 6 (1.7%) | 0 (0.0%) | 1 of 5 |
+| Build files and presets | 440 | 302 (68.6%) | 3 (0.7%) | 135 (30.7%) | 6 of 11 |
+| CI, tools and config | 921 | 225 (24.4%) | 271 (29.4%) | 425 (46.1%) | 6 of 13 |
+| README and docs | 271 | 135 (49.8%) | 136 (50.2%) | 0 (0.0%) | 2 of 4 |
+| **Total** | 11,993 | 2,815 (23.5%) | 416 (3.5%) | 8,762 (73.1%) | 25 of 52 |
 
 ## Files with AI-written lines
 
 Each count is the number of lines that survive today. The few human lines in files an AI created are mostly boilerplate copied from existing files.
 
+### Library
+
+| File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon | What the AI wrote |
+| --- | --- | --- | --- | --- | --- |
+| [src/cpp/canvas2d.cpp](src/cpp/canvas2d.cpp) | 1,159 | 3 (0%) | 0 | 1,156 | GPU-driven 2D canvas renderer over IAGHI (compute culling, partial patching, dual WGSL/GLSL pipelines) |
+| [src/cpp/spatial.cpp](src/cpp/spatial.cpp) | 454 | 0 (0%) | 0 | 454 | Morton-ordered FlatBvh build, incremental refit, frustum query, hit-test, and LOD 2 cluster emission |
+| [src/cpp/text.cpp](src/cpp/text.cpp) | 83 | 0 (0%) | 0 | 83 | SDF font atlas accessor, ASCII text measurement, and instanced GlyphQuad layout packer |
+| [src/hpp/canvas2d_shaders_glsl.hpp](src/hpp/canvas2d_shaders_glsl.hpp) | 646 | 0 (0%) | 0 | 646 | Vulkan GLSL 450 compute and graphics shaders for Canvas2D |
+| [src/hpp/canvas2d_shaders_wgsl.hpp](src/hpp/canvas2d_shaders_wgsl.hpp) | 957 | 0 (0%) | 0 | 957 | WebGPU WGSL compute and graphics shaders for Canvas2D |
+| [src/hpp/iavis_font_atlas.hpp](src/hpp/iavis_font_atlas.hpp) | 4,210 | 0 (0%) | 0 | 4,210 | Generated embedded 512x192 R8 SDF ASCII font atlas data and glyph metrics |
+| [src/modules/iavis-canvas2d.cppm](src/modules/iavis-canvas2d.cppm) | 302 | 0 (0%) | 0 | 302 | Public iavis.canvas2d module interface (Card2D, Marker2D, Bezier2D, Primitive2D, Canvas2D) |
+| [src/modules/iavis-spatial.cppm](src/modules/iavis-spatial.cppm) | 349 | 0 (0%) | 0 | 349 | Public iavis.spatial module interface (Camera2D, Aabb2D, Bezier helpers, Cluster2D, FlatBvh) |
+| [src/modules/iavis-text.cppm](src/modules/iavis-text.cppm) | 45 | 0 (0%) | 0 | 45 | Public iavis.text module interface (SdfAtlasInfo, GlyphQuad, measure_text, emit_text) |
+
 ### Examples
 
-| File | Lines | Human | Claude Opus 5.5 |
-| --- | --- | --- | --- |
-| [examples/lights/cpp/main.cpp](examples/lights/cpp/main.cpp) | 92 | 91 (99%) | 1 |
-| [examples/off-screen/cpp/main.cpp](examples/off-screen/cpp/main.cpp) | 73 | 70 (96%) | 3 |
-| [examples/shadows/cpp/main.cpp](examples/shadows/cpp/main.cpp) | 98 | 97 (99%) | 1 |
-| [examples/unlit-cube/cpp/main.cpp](examples/unlit-cube/cpp/main.cpp) | 80 | 79 (99%) | 1 |
+| File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon |
+| --- | --- | --- | --- | --- |
+| [examples/lights/cpp/main.cpp](examples/lights/cpp/main.cpp) | 92 | 91 (99%) | 1 | 0 |
+| [examples/off-screen/cpp/main.cpp](examples/off-screen/cpp/main.cpp) | 73 | 70 (96%) | 3 | 0 |
+| [examples/shadows/cpp/main.cpp](examples/shadows/cpp/main.cpp) | 98 | 97 (99%) | 1 | 0 |
+| [examples/unlit-cube/cpp/main.cpp](examples/unlit-cube/cpp/main.cpp) | 80 | 79 (99%) | 1 | 0 |
 
 ### Build files and presets
 
-| File | Lines | Human | Claude Opus 5.5 |
-| --- | --- | --- | --- |
-| [cmake/find_deps.cmake](cmake/find_deps.cmake) | 24 | 20 (83%) | 4 |
+| File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon |
+| --- | --- | --- | --- | --- |
+| [CMakeLists.txt](CMakeLists.txt) | 48 | 32 (67%) | 0 | 16 |
+| [CMakePresets.json](CMakePresets.json) | 181 | 164 (91%) | 0 | 17 |
+| [cmake/find_deps.cmake](cmake/find_deps.cmake) | 42 | 19 (45%) | 3 | 20 |
+| [src/CMakeLists.txt](src/CMakeLists.txt) | 97 | 30 (31%) | 0 | 67 |
+| [tests/CMakeLists.txt](tests/CMakeLists.txt) | 15 | 0 (0%) | 0 | 15 |
 
 ### CI, tools and config
 
-| File | Lines | Human | Claude Opus 5.5 |
-| --- | --- | --- | --- |
-| [.github/workflows/ci.yaml](.github/workflows/ci.yaml) | 74 | 56 (76%) | 18 |
-| [.gitmodules](.gitmodules) | 4 | 3 (75%) | 1 |
-| [tools/authorship_map.py](tools/authorship_map.py) | 252 | 0 (0%) | 252 |
+| File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon |
+| --- | --- | --- | --- | --- |
+| [.github/workflows/ci.yaml](.github/workflows/ci.yaml) | 74 | 56 (76%) | 18 | 0 |
+| [.gitmodules](.gitmodules) | 4 | 3 (75%) | 1 | 0 |
+| [tests/cpp/iavis-spatial_test.cpp](tests/cpp/iavis-spatial_test.cpp) | 141 | 1 (1%) | 0 | 140 |
+| [tests/cpp/iavis-text_test.cpp](tests/cpp/iavis-text_test.cpp) | 70 | 1 (1%) | 0 | 69 |
+| [tests/cpp/main.cpp](tests/cpp/main.cpp) | 17 | 1 (6%) | 0 | 16 |
+| [tools/authorship_map.py](tools/authorship_map.py) | 252 | 0 (0%) | 252 | 0 |
+| [tools/gen_sdf_atlas.cpp](tools/gen_sdf_atlas.cpp) | 200 | 0 (0%) | 0 | 200 |
 
 ### README and docs
 
-| File | Lines | Human | Claude Opus 5.5 |
-| --- | --- | --- | --- |
-| [README.md](README.md) | 122 | 36 (30%) | 86 |
-| [docs/docs/index.md](docs/docs/index.md) | 111 | 61 (55%) | 50 |
+| File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon |
+| --- | --- | --- | --- | --- |
+| [README.md](README.md) | 122 | 36 (30%) | 86 | 0 |
+| [docs/docs/index.md](docs/docs/index.md) | 111 | 61 (55%) | 50 | 0 |
 
 ## Files with no AI code commits
 
@@ -67,7 +89,7 @@ The AI relicense commit changed the licence header in most of these. Nothing els
 
 - **Library:** `src/cpp/context.cpp`, `src/cpp/entity.cpp`, `src/cpp/geometry.cpp`, `src/cpp/material.cpp`, `src/cpp/pipelines.cpp`, `src/cpp/scene.cpp`, `src/cpp/texture.cpp`, `src/modules/iavis-definitions.cppm`, `src/modules/iavis-internal.cppm`, `src/modules/iavis.cppm`
 - **Examples:** `examples/res/CREDITS`
-- **Build files and presets:** `CMakeLists.txt`, `CMakePresets.json`, `cmake/docs.cmake`, `examples/CMakeLists.txt`, `examples/lights/CMakeLists.txt`, `examples/off-screen/CMakeLists.txt`, `examples/shadows/CMakeLists.txt`, `examples/unlit-cube/CMakeLists.txt`, `src/CMakeLists.txt`
+- **Build files and presets:** `cmake/docs.cmake`, `examples/CMakeLists.txt`, `examples/lights/CMakeLists.txt`, `examples/off-screen/CMakeLists.txt`, `examples/shadows/CMakeLists.txt`, `examples/unlit-cube/CMakeLists.txt`
 - **CI, tools and config:** `.clang-format`, `.clang-tidy`, `.gitignore`, `.vscode/launch.json`, `.vscode/settings.json`, `.vscode/tasks.json`
 - **README and docs:** `docs/mkdocs.yml`, `docs/requirements.txt`
 
@@ -77,6 +99,11 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `eb1867b` | 2026-11-29 | Gemini 4 Neon | I-A-S | [FEAT]: Add iavis.canvas2d Dual-Backend 2D Renderer (WGSL And GLSL 450) |
+| `8da38fd` | 2026-11-29 | Gemini 4 Neon | I-A-S | [TEST]: Add Unit Test Suite For iavis.spatial And iavis.text |
+| `8bf9061` | 2026-11-29 | Gemini 4 Neon | I-A-S | [BUILD]: Split IAVisCore, IAVisCanvas2D, And IAVis Targets; Bump IAGHI |
+| `3bd0733` | 2026-11-29 | Gemini 4 Neon | I-A-S | [FEAT]: Add iavis.text Module And Embedded R8 SDF Font Atlas |
+| `227c51f` | 2026-11-29 | Gemini 4 Neon | I-A-S | [FEAT]: Add iavis.spatial Module (Camera2D, Bezier Geometry, Morton FlatBvh) |
 | `1461566` | 2026-11-25 | Claude Opus 5.5 | Claude | [FIX]: CI - Use The Vulkan Headers On Windows |
 | `d31fff1` | 2026-11-24 | Claude Opus 5.5 | Claude | [MAINTAIN]: Rewrite README, Update Docs Pages |
 | `3baf641` | 2026-11-24 | Claude Opus 5.5 | Claude | [CI]: Add tools/authorship_map.py And Its Check, Build At C++20 And C++23 |
