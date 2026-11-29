@@ -13,6 +13,7 @@ module;
 
 #include <algorithm>
 #include <cstring>
+#include <vector>
 
 #if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
 #include "../hpp/canvas2d_shaders_wgsl.hpp"
@@ -556,7 +557,7 @@ namespace iavis
     AU_TRY(m_cluster_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::CLUSTER_WGSL, "vs_cluster", "fs_cluster",
                                                       m_single_storage_layout, ghi::EBlendMode::Alpha, false));
     AU_TRY(m_bezier_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::BEZIER_WGSL, "vs_bezier", "fs_bezier",
-                                                     m_indexed_storage_layout, ghi::EBlendMode::Alpha, false));
+                                                     m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
     AU_TRY(m_prim_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::PRIMITIVE_WGSL, "vs_primitive",
                                                    "fs_primitive", m_indexed_storage_layout, ghi::EBlendMode::Alpha,
                                                    true));
@@ -586,7 +587,7 @@ namespace iavis
                                                       ghi::EBlendMode::Alpha, false));
     AU_TRY(m_bezier_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_BEZIER_GLSL,
                                                      canvas2d_glsl::FS_BEZIER_GLSL, m_indexed_storage_layout,
-                                                     ghi::EBlendMode::Alpha, false));
+                                                     ghi::EBlendMode::Alpha, true));
     AU_TRY(m_prim_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_PRIMITIVE_GLSL,
                                                    canvas2d_glsl::FS_PRIMITIVE_GLSL, m_indexed_storage_layout,
                                                    ghi::EBlendMode::Alpha, true));
@@ -831,8 +832,9 @@ namespace iavis
 
     u64 cursor = 0;
 
-    for (u32 idx : dirty.cards)
+    for (usize i = 0; i < dirty.cards.size(); ++i)
     {
+      const u32 idx = dirty.cards[i];
       if (idx >= scene.cards.size() || idx >= m_cards_cap)
         continue;
       std::memcpy(base + cursor, &scene.cards[idx], sizeof(Card2D));
@@ -845,8 +847,9 @@ namespace iavis
       cursor += sizeof(Card2D);
     }
 
-    for (u32 idx : dirty.markers)
+    for (usize i = 0; i < dirty.markers.size(); ++i)
     {
+      const u32 idx = dirty.markers[i];
       if (idx >= scene.markers.size() || idx >= m_markers_cap)
         continue;
       std::memcpy(base + cursor, &scene.markers[idx], sizeof(Marker2D));
@@ -859,8 +862,9 @@ namespace iavis
       cursor += sizeof(Marker2D);
     }
 
-    for (u32 idx : dirty.beziers)
+    for (usize i = 0; i < dirty.beziers.size(); ++i)
     {
+      const u32 idx = dirty.beziers[i];
       if (idx >= scene.beziers.size() || idx >= m_beziers_cap)
         continue;
       std::memcpy(base + cursor, &scene.beziers[idx], sizeof(Bezier2D));
@@ -873,8 +877,9 @@ namespace iavis
       cursor += sizeof(Bezier2D);
     }
 
-    for (u32 idx : dirty.primitives)
+    for (usize i = 0; i < dirty.primitives.size(); ++i)
     {
+      const u32 idx = dirty.primitives[i];
       if (idx >= scene.primitives.size() || idx >= m_prims_cap)
         continue;
       std::memcpy(base + cursor, &scene.primitives[idx], sizeof(Primitive2D));
@@ -1041,8 +1046,11 @@ namespace iavis
     // -------------------------------------------------------------------------
     // Step 0: Apply O(dirty) Partial GPU Buffer Patches (BEFORE compute cull!)
     // -------------------------------------------------------------------------
-    for (const PendingCopy &c : m_pending_copies)
+    for (usize i = 0; i < m_pending_copies.size(); ++i)
+    {
+      const PendingCopy &c = m_pending_copies[i];
       ghi::cmd_copy_buffer(cmd, m_patch_staging_buf, c.dst, c.size, c.src_offset, c.dst_offset);
+    }
 
 #if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
     if (!m_pending_copies.empty())
