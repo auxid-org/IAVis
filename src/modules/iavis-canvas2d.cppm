@@ -55,13 +55,14 @@ export namespace iavis
     f32 world_x;
     f32 world_y;
     u32 rgba;
-    u32 marker_flags; // bit 0: right-facing (1) vs left-facing (0); bit 1: chevron (1) vs dot (0); bits 2..31: owner card ID
+    u32 marker_flags; // bit 0: right-facing, bit 1: chevron vs dot, bit 2: connected/lit, bits 3..31: owner card ID
   };
   static_assert(sizeof(Marker2D) == 16);
 
-  [[nodiscard]] constexpr auto pack_marker_flags(u32 owner_card_id, bool is_right, bool is_chevron) noexcept -> u32
+  [[nodiscard]] constexpr auto pack_marker_flags(u32 owner_card_id, bool is_right, bool is_chevron,
+                                                 bool is_connected = false) noexcept -> u32
   {
-    return (owner_card_id << 2u) | (is_chevron ? 2u : 0u) | (is_right ? 1u : 0u);
+    return (owner_card_id << 3u) | (is_connected ? 4u : 0u) | (is_chevron ? 2u : 0u) | (is_right ? 1u : 0u);
   }
 
   // 32-byte GPU-aligned cubic Bezier connector ribbon.

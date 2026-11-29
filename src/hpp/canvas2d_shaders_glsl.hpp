@@ -114,6 +114,12 @@ float card_detail_z(uint card_idx) {
   return card_surface_z(card_idx) - 0.35 * card_depth_step();
 }
 
+float bezier_z(uint edge_idx, bool is_priority) {
+  if (is_priority) return 0.525;
+  float total = float(max(cam.bezier_count + 2u, 1000u));
+  return 0.94 - (float(edge_idx) / total) * 0.40;
+}
+
 float sd_rounded_box(vec2 p, vec2 b, float r) {
   float cr = min(r, min(b.x, b.y));
   vec2 q = abs(p) - b + vec2(cr);
@@ -244,23 +250,44 @@ void main() {
 inline constexpr const char *FS_GRID_GLSL = R"glsl(
 layout(location = 0) in vec2 in_screen_px;
 layout(location = 0) out vec4 out_color;
-float dot_layer(vec2 wp, float spacing, float zoom, float dot_px) {
+float grid_line_layer(vec2 wp, float spacing, float zoom) {
   float px_sp = spacing * zoom;
-  if (px_sp < 6.0) return 0.0;
-  float fade = smoothstep(6.0, 22.0, px_sp);
+  if (px_sp < 10.0) return 0.0;
+  float fi = smoothstep(10.0, 32.0, px_sp);
+  float fo = 1.0 - smoothstep(420.0, 900.0, px_sp);
+  vec2 nearest = round(wp / spacing) * spacing;
+  vec2 dist_px = abs(wp - nearest) * zoom;
+  float lx = 1.0 - smoothstep(0.35, 1.15, dist_px.x);
+  float ly = 1.0 - smoothstep(0.35, 1.15, dist_px.y);
+  return max(lx, ly) * fi * fo;
+}
+float grid_dot_layer(vec2 wp, float spacing, float zoom, float dot_px) {
+  float px_sp = spacing * zoom;
+  if (px_sp < 28.0) return 0.0;
+  float fi = smoothstep(28.0, 72.0, px_sp);
+  float fo = 1.0 - smoothstep(700.0, 1400.0, px_sp);
   vec2 nearest = round(wp / spacing) * spacing;
   float dist_px = length(wp - nearest) * zoom;
-  return (1.0 - smoothstep(dot_px - 0.6, dot_px + 0.6, dist_px)) * fade;
+  return (1.0 - smoothstep(dot_px - 0.55, dot_px + 0.55, dist_px)) * fi * fo;
 }
 void main() {
   vec2 wp = vec2(cam.origin_x + in_screen_px.x / cam.zoom, cam.origin_y + in_screen_px.y / cam.zoom);
-  vec3 bg = vec3(0.039, 0.043, 0.055);
-  float d0 = dot_layer(wp, 20.0, cam.zoom, 1.15) * 0.35;
-  float d1 = dot_layer(wp, 200.0, cam.zoom, 1.45) * 0.45;
-  float d2 = dot_layer(wp, 2000.0, cam.zoom, 1.7) * 0.50;
-  float d3 = dot_layer(wp, 20000.0, cam.zoom, 1.8) * 0.50;
-  float intensity = clamp(max(max(d0, d1), max(d2, d3)), 0.0, 1.0);
-  out_color = vec4(mix(bg, vec3(0.28, 0.33, 0.44), intensity), 1.0);
+  vec2 uvn = in_screen_px / max(vec2(cam.viewport_w, cam.viewport_h), vec2(1.0)) - vec2(0.5);
+  float vig = clamp(dot(uvn, uvn) * 1.45, 0.0, 1.0);
+  vec3 col = mix(vec3(0.049, 0.056, 0.075), vec3(0.029, 0.034, 0.047), vig);
+  float g0 = grid_line_layer(wp, 20.0, cam.zoom) * 0.055;
+  float g1 = grid_line_layer(wp, 100.0, cam.zoom) * 0.125;
+  float g2 = grid_line_layer(wp, 500.0, cam.zoom) * 0.145;
+  float g3 = grid_line_layer(wp, 2500.0, cam.zoom) * 0.145;
+  float g4 = grid_line_layer(wp, 12500.0, cam.zoom) * 0.130;
+  col = mix(col, vec3(0.42, 0.50, 0.65), clamp(max(max(g0, g1), max(max(g2, g3), g4)), 0.0, 0.22));
+  float d1 = grid_dot_layer(wp, 100.0, cam.zoom, 1.45) * 0.36;
+  float d2 = grid_dot_layer(wp, 500.0, cam.zoom, 1.60) * 0.38;
+  float d3 = grid_dot_layer(wp, 2500.0, cam.zoom, 1.70) * 0.38;
+  col = mix(col, vec3(0.52, 0.62, 0.78), clamp(max(d1, max(d2, d3)), 0.0, 0.42));
+  col = mix(col, vec3(0.34, 0.54, 0.85), (1.0 - smoothstep(0.4, 1.35, abs(wp.x) * cam.zoom)) * 0.22);
+  col = mix(col, vec3(0.34, 0.54, 0.85), (1.0 - smoothstep(0.4, 1.35, abs(wp.y) * cam.zoom)) * 0.22);
+  out_color = vec4(col, 1.0);
 }
 )glsl";
 
@@ -313,6 +340,8 @@ layout(std430, set = 0, binding = 2) readonly buffer VisBezierBuf { uint vis_bez
 layout(location = 0) out float out_side;
 layout(location = 1) out vec4 out_col;
 layout(location = 2) out float out_half_w;
+layout(location = 3) out float out_t;
+layout(location = 4) flat out uint out_hi;
 vec2 eval_bez(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float t) {
   float mt = 1.0 - t;
   return (mt*mt*mt)*p0 + (3.0*mt*mt*t)*p1 + (3.0*mt*t*t)*p2 + (t*t*t)*p3;
@@ -347,18 +376,21 @@ void main() {
   bool esel = (cam.selected_bezier != 0xFFFFFFFFu) && (eidx == cam.selected_bezier);
   bool csel = (cam.selected_card != 0xFFFFFFFFu) && (e.src_card == cam.selected_card || e.dst_card == cam.selected_card);
   bool chov = (cam.hovered_card != 0xFFFFFFFFu) && (e.src_card == cam.hovered_card || e.dst_card == cam.hovered_card);
-  float base_h = (cam.lod_level == 0u) ? max(1.1, 1.35 * min(cam.zoom, 1.6)) : 0.85;
+  bool prio = esel || csel || chov;
+  float base_h = (cam.lod_level == 0u) ? max(1.15, 1.40 * min(cam.zoom, 1.6)) : 0.90;
   float hw = esel ? (base_h + 1.85) : ((csel || chov) ? (base_h + 0.9) : base_h);
-  float pad = 1.2;
+  float pad = 1.2 + ((cam.lod_level == 0u) ? 1.15 : 0.0);
   vec2 fw = pos_w + normal * (side * (hw + pad) / cam.zoom);
   vec4 col = unpack_rgba(e.rgba);
   if (esel || csel) col = vec4(1.0, 0.843, 0.0, 1.0);
   else if (chov) col = vec4(min(col.rgb * 1.4 + vec3(0.2), vec3(1.0)), 1.0);
-  else col.a = (cam.lod_level == 1u) ? 0.65 : 0.92;
-  gl_Position = vec4(world_to_ndc(fw.x, fw.y), 0.90, 1.0);
+  else col.a = (cam.lod_level == 1u) ? 0.72 : 0.96;
+  gl_Position = vec4(world_to_ndc(fw.x, fw.y), bezier_z(eidx, prio), 1.0);
   out_side = side * (hw + pad);
   out_col = col;
   out_half_w = hw;
+  out_t = t;
+  out_hi = (esel || csel) ? 1u : 0u;
 }
 )glsl";
 
@@ -366,10 +398,23 @@ inline constexpr const char *FS_BEZIER_GLSL = R"glsl(
 layout(location = 0) in float in_side;
 layout(location = 1) in vec4 in_col;
 layout(location = 2) in float in_half_w;
+layout(location = 3) in float in_t;
+layout(location = 4) flat in uint in_hi;
 layout(location = 0) out vec4 out_color;
 void main() {
-  float cov = 1.0 - smoothstep(in_half_w - 0.65, in_half_w + 0.65, abs(in_side));
-  if (cov <= 0.01) discard;
+  float d = abs(in_side);
+  if (cam.lod_level == 0u) {
+    float ow = in_half_w + 1.15;
+    float ocov = 1.0 - smoothstep(ow - 0.55, ow + 0.55, d);
+    if (ocov <= 0.16) discard;
+    float cm = 1.0 - smoothstep(in_half_w - 0.55, in_half_w + 0.55, d);
+    vec3 crgb = in_col.rgb;
+    if (in_hi != 0u) crgb *= (0.88 + 0.12 * sin((in_t * 14.0 - cam.time_sec * 5.0) * 3.14159));
+    out_color = vec4(mix(vec3(0.032, 0.038, 0.052), crgb, cm), mix(0.78, in_col.a, cm) * ocov);
+    return;
+  }
+  float cov = 1.0 - smoothstep(in_half_w - 0.60, in_half_w + 0.60, d);
+  if (cov <= 0.16) discard;
   out_color = vec4(in_col.rgb, in_col.a * cov);
 }
 )glsl";
@@ -426,10 +471,13 @@ void main() {
   float d_px = sd_rounded_box(p, half_s, 8.0) * cam.zoom;
   float cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
   if (cov <= 0.12) discard;
-  vec3 body = vec3(0.118, 0.125, 0.145);
-  vec3 hdr = in_hdr.rgb * mix(1.08, 0.88, clamp(in_local.y / 30.0, 0.0, 1.0));
-  vec3 fill = mix(hdr, body, smoothstep(29.5, 30.5, in_local.y));
-  fill = mix(fill, vec3(1.0), (1.0 - smoothstep(0.4, 1.2, abs(in_local.y - 30.0) * cam.zoom)) * 0.25);
+  vec3 body_g = mix(vec3(0.118, 0.128, 0.154), vec3(0.095, 0.103, 0.126), clamp((in_local.y - 30.0) / max(in_size.y - 30.0, 1.0), 0.0, 1.0));
+  vec3 body = mix(body_g, in_hdr.rgb, exp(-max(in_local.y - 30.0, 0.0) * 0.09) * 0.085);
+  float hdr_edge = smoothstep(29.5, 30.5, in_local.y);
+  vec3 hdr = in_hdr.rgb * mix(1.12, 0.85, clamp(in_local.y / 30.0, 0.0, 1.0));
+  vec3 fill = mix(hdr, body, hdr_edge);
+  fill = mix(fill, vec3(1.0), (1.0 - smoothstep(0.5, 2.2, in_local.y * cam.zoom)) * (1.0 - hdr_edge) * 0.22);
+  fill = mix(fill, vec3(1.0), (1.0 - smoothstep(0.4, 1.2, abs(in_local.y - 30.0) * cam.zoom)) * 0.28);
   if (has_slot) {
     float vd = sd_rounded_box(in_local - vec2(in_size.x * 0.5, in_size.y - 20.0), vec2(in_size.x * 0.5 - 10.0, 10.0), 4.0) * cam.zoom;
     float vf = 1.0 - smoothstep(-0.5, 0.5, vd);
@@ -565,7 +613,7 @@ void main() {
   uint ms = 0u;
   if (cam.hovered_marker != 0xFFFFFFFFu && midx == cam.hovered_marker) ms |= 1u;
   if (cam.snap_marker != 0xFFFFFFFFu && midx == cam.snap_marker) ms |= 2u;
-  gl_Position = vec4(world_to_ndc(m.world_x + lp.x, m.world_y + lp.y), card_detail_z(m.marker_flags >> 2u), 1.0);
+  gl_Position = vec4(world_to_ndc(m.world_x + lp.x, m.world_y + lp.y), card_detail_z(m.marker_flags >> 3u), 1.0);
   out_lp = lp; out_col = unpack_rgba(m.rgba); out_flags = m.marker_flags; out_state = ms;
 }
 )glsl";
@@ -579,21 +627,22 @@ layout(location = 0) out vec4 out_color;
 void main() {
   bool is_right = (in_flags & 1u) != 0u;
   bool is_chev = (in_flags & 2u) != 0u;
+  bool is_conn = (in_flags & 4u) != 0u;
   bool is_hov = (in_state & 1u) != 0u;
   bool is_snap = (in_state & 2u) != 0u;
   float d_w;
   if (is_chev) {
     float sx = is_right ? in_lp.x : -in_lp.x;
     float sy = abs(in_lp.y);
-    d_w = max(max(-sx - 5.0, sy - 5.0), ((sx - 2.5) + sy - 5.0) * 0.70710678);
+    d_w = max(max(-sx - 4.5, sy - 4.5), ((sx - 1.75) + sy - 4.5) * 0.70710678);
   } else {
-    d_w = length(in_lp) - 4.75;
+    d_w = length(in_lp) - 4.5;
   }
   float d_px = d_w * cam.zoom;
   float cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
   float rcov = 0.0; vec3 rcol = vec3(0.49, 0.83, 0.99);
   if (is_snap || is_hov) {
-    float rd = (length(in_lp) - (is_snap ? 9.0 : 8.0)) * cam.zoom;
+    float rd = (length(in_lp) - (is_snap ? 8.8 : 7.8)) * cam.zoom;
     float rw = is_snap ? 2.0 : 1.4;
     rcov = (1.0 - smoothstep(rw - 0.6, rw + 0.6, abs(rd))) * (is_snap ? 1.0 : 0.75);
     if (is_snap) rcol = vec3(0.29, 0.87, 0.50);
@@ -601,8 +650,13 @@ void main() {
   float ta = max(cov, rcov);
   if (ta <= 0.01) discard;
   vec3 col = in_col.rgb;
-  if (is_chev) col = mix(vec3(1.0), vec3(0.18, 0.20, 0.24), (1.0 - smoothstep(-2.0, -1.0, d_px)) * 0.65);
-  else col = mix(col, min(col * 1.35 + vec3(0.15), vec3(1.0)), smoothstep(-1.5, -0.3, d_px) * 0.55);
+  if (is_chev) {
+    if (is_conn) col = mix(in_col.rgb * 0.95, min(in_col.rgb * 1.15 + vec3(0.08), vec3(1.0)), smoothstep(-1.6, -0.3, d_px));
+    else col = mix(in_col.rgb, vec3(0.11, 0.125, 0.155), (1.0 - smoothstep(-2.0, -1.0, d_px)) * 0.88);
+  } else {
+    if (is_conn) col = mix(col, min(col * 1.35 + vec3(0.15), vec3(1.0)), smoothstep(-1.5, -0.3, d_px) * 0.55);
+    else col = mix(col, mix(vec3(0.10, 0.11, 0.14), col, 0.26), 1.0 - smoothstep(-2.1, -1.1, d_px));
+  }
   if (is_hov || is_snap) col = min(col * 1.35 + vec3(0.18), vec3(1.0));
   out_color = vec4(mix(rcol, col, clamp(cov / max(ta, 1e-4), 0.0, 1.0)), ta);
 }
