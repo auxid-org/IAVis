@@ -34,12 +34,28 @@ auxid_setup_project()
 
 include(cmake/docs.cmake)
 
-option(IAVis_BUILD_EXAMPLES "Build examples" ${IAVis_IS_TOP_LEVEL})
+if (EMSCRIPTEN)
+    set(_iavis_default_3d OFF)
+    set(_iavis_default_examples OFF)
+else ()
+    set(_iavis_default_3d ON)
+    set(_iavis_default_examples ${IAVis_IS_TOP_LEVEL})
+endif ()
+
+option(IAVis_BUILD_CORE "Build IAVisCore (CPU spatial, Camera2D, FlatBvh, SDF text)" ON)
+option(IAVis_BUILD_CANVAS2D "Build IAVisCanvas2D (GPU-driven 2D canvas over IAGHI)" ON)
+option(IAVis_BUILD_3D "Build IAVis 3D Vulkan renderer" ${_iavis_default_3d})
+option(IAVis_BUILD_TESTS "Build IAVis unit tests" ${IAVis_IS_TOP_LEVEL})
+option(IAVis_BUILD_EXAMPLES "Build examples" ${_iavis_default_examples})
 
 include(cmake/find_deps.cmake)
 
 add_subdirectory(src)
 
-if (IAVis_BUILD_EXAMPLES)
+if (IAVis_BUILD_TESTS AND IAVis_BUILD_CORE AND NOT EMSCRIPTEN)
+    add_subdirectory(tests)
+endif ()
+
+if (IAVis_BUILD_EXAMPLES AND IAVis_BUILD_3D)
     add_subdirectory(examples)
 endif ()
