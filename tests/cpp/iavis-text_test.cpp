@@ -63,8 +63,9 @@ namespace
                 glyphs);
       if (!check_eq(glyphs.size(), usize(7), "emits 7 glyphs"))
         return false;
-      for (const GlyphQuad &g : glyphs)
+      for (usize i = 0; i < glyphs.size(); ++i)
       {
+        const GlyphQuad &g = glyphs[i];
         if (!check_eq(g.owner_id, 42u, "owner_id propagated"))
           return false;
         if (!check(g.w > 0.0f && g.h > 0.0f, "glyph positive size"))
