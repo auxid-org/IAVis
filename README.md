@@ -5,14 +5,14 @@
   <img src="https://img.shields.io/badge/license-Apache_2.0-darkblue.svg" alt="License"/>
   <img src="https://img.shields.io/badge/standard-C%2B%2B20-darkred.svg" alt="C++ Standard"/>
   <img src="https://img.shields.io/badge/compiler-MSVC | Clang-darkgreen.svg" alt="Compiler"/>
-  <img src="https://img.shields.io/badge/platforms-Linux | Windows-darkslateblue.svg" alt="Platforms"/>
+  <img src="https://img.shields.io/badge/platforms-Linux | Windows | macOS | WASM-darkslateblue.svg" alt="Platforms"/>
 
   <p style="padding-top: 0.2rem;">
     <b>IAVis: IA Real-Time Visualization Library</b>
   </p>
 </div>
 
-IAVis is a C++20 library for real-time 3D visualization in scientific applications. You add meshes, materials and lights to a scene, and it draws them with Vulkan through [IAGHI](https://github.com/IASoft-PVT-LTD/IAGHI). Everything comes from `import iavis;`.
+IAVis is a C++20 library for real-time 3D visualization in scientific applications. You add meshes, materials and lights to a scene, and it draws them through [IAGHI](https://github.com/IASoft-PVT-LTD/IAGHI). Everything comes from `import iavis;`.
 
 ## Quick start
 
