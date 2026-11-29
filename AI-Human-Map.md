@@ -8,13 +8,13 @@ This file records which parts of IAVis were written by people and which by AI, a
 
 | | Human | Claude Opus 5.5 | Gemini 4 Neon | All AI |
 | --- | --- | --- | --- | --- |
-| Whole repository, 12,131 lines | **23.2%** | 3.4% | 73.3% | **76.8%** |
+| Whole repository, 12,204 lines | **23.1%** | 3.3% | 73.6% | **76.9%** |
 | Library only, 10,154 lines | **17.9%** | 0.0% | 82.1% | **82.1%** |
-| AI commits | | 7 | 7 | 14 |
+| AI commits | | 7 | 8 | 15 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
-These numbers follow moved and copied lines back to their source. Without that, AI is 77.0% of the repository instead of 76.8%.
+These numbers follow moved and copied lines back to their source. Without that, AI is 77.1% of the repository instead of 76.9%.
 
 ## By area
 
@@ -24,8 +24,8 @@ These numbers follow moved and copied lines back to their source. Without that, 
 | Examples | 344 | 338 (98.3%) | 6 (1.7%) | 0 (0.0%) | 1 of 5 |
 | Build files and presets | 440 | 302 (68.6%) | 3 (0.7%) | 135 (30.7%) | 6 of 11 |
 | CI, tools and config | 922 | 225 (24.4%) | 271 (29.4%) | 426 (46.2%) | 6 of 13 |
-| README and docs | 271 | 135 (49.8%) | 136 (50.2%) | 0 (0.0%) | 2 of 4 |
-| **Total** | 12,131 | 2,817 (23.2%) | 416 (3.4%) | 8,898 (73.3%) | 25 of 52 |
+| README and docs | 344 | 136 (39.5%) | 124 (36.0%) | 84 (24.4%) | 2 of 4 |
+| **Total** | 12,204 | 2,818 (23.1%) | 404 (3.3%) | 8,982 (73.6%) | 25 of 52 |
 
 ## Files with AI-written lines
 
@@ -80,7 +80,7 @@ Each count is the number of lines that survive today. The few human lines in fil
 
 | File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon |
 | --- | --- | --- | --- | --- |
-| [README.md](README.md) | 122 | 36 (30%) | 86 | 0 |
+| [README.md](README.md) | 195 | 37 (19%) | 74 | 84 |
 | [docs/docs/index.md](docs/docs/index.md) | 111 | 61 (55%) | 50 | 0 |
 
 ## Files with no AI code commits
@@ -99,6 +99,7 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `61a143b` | 2026-11-29 | Gemini 4 Neon | I-A-S | [DOCS]: Update README For IAVisCore, IAVisCanvas2D, And WebGPU Support |
 | `7eae4bd` | 2026-11-29 | Gemini 4 Neon | I-A-S | [FIX]: Linux libstdc++ C++20 Module Compatibility For Vec Loops |
 | `5438f8d` | 2026-11-29 | Gemini 4 Neon | I-A-S | [FEAT]: Canvas2D Visual Polish — Depth-Ordered Cased Beziers, Lit Markers, Blueprint Grid |
 | `eb1867b` | 2026-11-29 | Gemini 4 Neon | I-A-S | [FEAT]: Add iavis.canvas2d Dual-Backend 2D Renderer (WGSL And GLSL 450) |
