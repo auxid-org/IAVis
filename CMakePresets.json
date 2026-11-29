@@ -78,6 +78,18 @@
       }
     },
     {
+      "name": "IAVis-arm64-darwin",
+      "displayName": "IAVis macOS ARM64 (LLVM Clang)",
+      "inherits": "arm64-darwin",
+      "binaryDir": "${sourceDir}/out/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/libauxid/cmake/toolchains/arm64-darwin-clang.cmake",
+        "IAVis_BUILD_3D": "OFF",
+        "IAVis_BUILD_CANVAS2D": "OFF",
+        "IAVis_BUILD_EXAMPLES": "OFF"
+      }
+    },
+    {
       "name": "IAVis-wasm32-emscripten",
       "displayName": "IAVis WebAssembly (Clang)",
       "inherits": "wasm32-emscripten",
@@ -121,11 +133,23 @@
       "configurePreset": "IAVis-arm64-windows"
     },
     {
+      "name": "IAVis-arm64-darwin",
+      "configurePreset": "IAVis-arm64-darwin"
+    },
+    {
       "name": "IAVis-wasm32-emscripten",
       "configurePreset": "IAVis-wasm32-emscripten"
     }
   ],
   "testPresets": [
+    {
+      "name": "IAVis-arm64-darwin",
+      "configurePreset": "IAVis-arm64-darwin",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
     {
       "name": "IAVis-x64-linux",
       "configurePreset": "IAVis-x64-linux",
