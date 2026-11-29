@@ -141,6 +141,12 @@ fn card_detail_z(card_idx: u32, cam: CameraUniforms) -> f32 {
   return card_surface_z(card_idx, cam) - 0.35 * card_depth_step(cam);
 }
 
+fn bezier_z(edge_idx: u32, is_priority: bool, cam: CameraUniforms) -> f32 {
+  if (is_priority) { return 0.525; }
+  let total = f32(max(cam.bezier_count + 2u, 1000u));
+  return 0.94 - (f32(edge_idx) / total) * 0.40;
+}
+
 fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
   let cr = min(r, min(b.x, b.y));
   let q = abs(p) - b + vec2<f32>(cr);
@@ -332,15 +338,27 @@ fn vs_grid(@builtin(vertex_index) vid: u32) -> GridOut {
   return out;
 }
 
-fn dot_layer(world_p: vec2<f32>, spacing: f32, zoom: f32, dot_px: f32) -> f32 {
+fn grid_line_layer(world_p: vec2<f32>, spacing: f32, zoom: f32) -> f32 {
   let px_spacing = spacing * zoom;
-  if (px_spacing < 6.0) { return 0.0; }
-  let fade = smoothstep(6.0, 22.0, px_spacing);
-  let cell = world_p / spacing;
-  let nearest = round(cell) * spacing;
+  if (px_spacing < 10.0) { return 0.0; }
+  let fade_in = smoothstep(10.0, 32.0, px_spacing);
+  let fade_out = 1.0 - smoothstep(420.0, 900.0, px_spacing);
+  let nearest = round(world_p / spacing) * spacing;
+  let dist_px = abs(world_p - nearest) * zoom;
+  let lx = 1.0 - smoothstep(0.35, 1.15, dist_px.x);
+  let ly = 1.0 - smoothstep(0.35, 1.15, dist_px.y);
+  return max(lx, ly) * fade_in * fade_out;
+}
+
+fn grid_dot_layer(world_p: vec2<f32>, spacing: f32, zoom: f32, dot_px: f32) -> f32 {
+  let px_spacing = spacing * zoom;
+  if (px_spacing < 28.0) { return 0.0; }
+  let fade_in = smoothstep(28.0, 72.0, px_spacing);
+  let fade_out = 1.0 - smoothstep(700.0, 1400.0, px_spacing);
+  let nearest = round(world_p / spacing) * spacing;
   let dist_px = length(world_p - nearest) * zoom;
-  let aa = 1.0 - smoothstep(dot_px - 0.6, dot_px + 0.6, dist_px);
-  return aa * fade;
+  let aa = 1.0 - smoothstep(dot_px - 0.55, dot_px + 0.55, dist_px);
+  return aa * fade_in * fade_out;
 }
 
 @fragment
@@ -349,15 +367,33 @@ fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
   let wy = cam.origin_y + in.screen_px.y / cam.zoom;
   let wp = vec2<f32>(wx, wy);
 
-  let base_bg = vec3<f32>(0.039, 0.043, 0.055);
-  let d0 = dot_layer(wp, 20.0, cam.zoom, 1.15) * 0.35;
-  let d1 = dot_layer(wp, 200.0, cam.zoom, 1.45) * 0.45;
-  let d2 = dot_layer(wp, 2000.0, cam.zoom, 1.7) * 0.50;
-  let d3 = dot_layer(wp, 20000.0, cam.zoom, 1.8) * 0.50;
+  // Subtle radial slate vignette so floating cards feel grounded with depth
+  let uv_n = in.screen_px / max(vec2<f32>(cam.viewport_w, cam.viewport_h), vec2<f32>(1.0)) - vec2<f32>(0.5);
+  let vig = clamp(dot(uv_n, uv_n) * 1.45, 0.0, 1.0);
+  var col = mix(vec3<f32>(0.049, 0.056, 0.075), vec3<f32>(0.029, 0.034, 0.047), vig);
 
-  let dot_intensity = clamp(max(max(d0, d1), max(d2, d3)), 0.0, 1.0);
-  let dot_col = vec3<f32>(0.28, 0.33, 0.44);
-  let col = mix(base_bg, dot_col, dot_intensity);
+  // Multi-scale crisp hairline blueprint grid (powers of 5: 20 -> 100 -> 500 -> 2500 -> 12500)
+  let g0 = grid_line_layer(wp, 20.0, cam.zoom) * 0.055;
+  let g1 = grid_line_layer(wp, 100.0, cam.zoom) * 0.125;
+  let g2 = grid_line_layer(wp, 500.0, cam.zoom) * 0.145;
+  let g3 = grid_line_layer(wp, 2500.0, cam.zoom) * 0.145;
+  let g4 = grid_line_layer(wp, 12500.0, cam.zoom) * 0.130;
+  let line_alpha = clamp(max(max(g0, g1), max(max(g2, g3), g4)), 0.0, 0.22);
+  col = mix(col, vec3<f32>(0.42, 0.50, 0.65), line_alpha);
+
+  // Crisp micro-dots at major grid intersections
+  let d1 = grid_dot_layer(wp, 100.0, cam.zoom, 1.45) * 0.36;
+  let d2 = grid_dot_layer(wp, 500.0, cam.zoom, 1.60) * 0.38;
+  let d3 = grid_dot_layer(wp, 2500.0, cam.zoom, 1.70) * 0.38;
+  let dot_alpha = clamp(max(d1, max(d2, d3)), 0.0, 0.42);
+  col = mix(col, vec3<f32>(0.52, 0.62, 0.78), dot_alpha);
+
+  // Subtle world origin guide axes (X=0, Y=0)
+  let ax_x = (1.0 - smoothstep(0.4, 1.35, abs(wp.x) * cam.zoom)) * 0.22;
+  let ax_y = (1.0 - smoothstep(0.4, 1.35, abs(wp.y) * cam.zoom)) * 0.22;
+  col = mix(col, vec3<f32>(0.34, 0.54, 0.85), ax_x);
+  col = mix(col, vec3<f32>(0.34, 0.54, 0.85), ax_y);
+
   return vec4<f32>(col, 1.0);
 }
 )wgsl";
@@ -436,6 +472,8 @@ struct BezierOut {
   @location(0) side: f32,
   @location(1) color: vec4<f32>,
   @location(2) half_width_px: f32,
+  @location(3) t_along: f32,
+  @location(4) @interpolate(flat) is_highlight: u32,
 };
 
 fn eval_bezier(p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>, p3: vec2<f32>, t: f32) -> vec2<f32> {
@@ -488,15 +526,17 @@ fn vs_bezier(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
     (e.src_card == cam.selected_card || e.dst_card == cam.selected_card);
   let is_connected_hovered = (cam.hovered_card != 0xFFFFFFFFu) &&
     (e.src_card == cam.hovered_card || e.dst_card == cam.hovered_card);
+  let is_priority = is_edge_selected || is_connected_selected || is_connected_hovered;
 
-  let base_half_px = select(0.85, max(1.1, 1.35 * min(cam.zoom, 1.6)), cam.lod_level == 0u);
+  let base_half_px = select(0.90, max(1.15, 1.40 * min(cam.zoom, 1.6)), cam.lod_level == 0u);
   var half_w_px = base_half_px;
   if (is_edge_selected) {
     half_w_px = base_half_px + 1.85;
   } else if (is_connected_selected || is_connected_hovered) {
     half_w_px = base_half_px + 0.9;
   }
-  let aa_pad_px = 1.2;
+  let casing_px = select(0.0, 1.15, cam.lod_level == 0u);
+  let aa_pad_px = 1.2 + casing_px;
   let expand_world = (half_w_px + aa_pad_px) / cam.zoom;
   let final_w = pos_w + normal * (side * expand_world);
 
@@ -506,24 +546,43 @@ fn vs_bezier(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
   } else if (is_connected_hovered) {
     col = vec4<f32>(min(col.rgb * 1.4 + vec3<f32>(0.2), vec3<f32>(1.0)), 1.0);
   } else if (cam.lod_level == 1u) {
-    col.a = 0.65;
+    col.a = 0.72;
   } else {
-    col.a = 0.92;
+    col.a = 0.96;
   }
 
   var out: BezierOut;
-  out.pos = vec4<f32>(world_to_ndc(final_w.x, final_w.y, cam), 0.90, 1.0);
+  out.pos = vec4<f32>(world_to_ndc(final_w.x, final_w.y, cam), bezier_z(edge_idx, is_priority, cam), 1.0);
   out.side = side * (half_w_px + aa_pad_px);
   out.color = col;
   out.half_width_px = half_w_px;
+  out.t_along = t;
+  out.is_highlight = select(0u, 1u, is_edge_selected || is_connected_selected);
   return out;
 }
 
 @fragment
 fn fs_bezier(in: BezierOut) -> @location(0) vec4<f32> {
   let dist_px = abs(in.side);
-  let cov = 1.0 - smoothstep(in.half_width_px - 0.65, in.half_width_px + 0.65, dist_px);
-  if (cov <= 0.01) { discard; }
+  if (cam.lod_level == 0u) {
+    let outer_w = in.half_width_px + 1.15;
+    let outer_cov = 1.0 - smoothstep(outer_w - 0.55, outer_w + 0.55, dist_px);
+    if (outer_cov <= 0.16) { discard; }
+
+    let core_mask = 1.0 - smoothstep(in.half_width_px - 0.55, in.half_width_px + 0.55, dist_px);
+    var core_rgb = in.color.rgb;
+    if (in.is_highlight != 0u) {
+      let pulse = 0.88 + 0.12 * sin((in.t_along * 14.0 - cam.time_sec * 5.0) * 3.14159);
+      core_rgb = core_rgb * pulse;
+    }
+    let casing_rgb = vec3<f32>(0.032, 0.038, 0.052);
+    let final_rgb = mix(casing_rgb, core_rgb, core_mask);
+    let final_a = mix(0.78, in.color.a, core_mask) * outer_cov;
+    return vec4<f32>(final_rgb, final_a);
+  }
+
+  let cov = 1.0 - smoothstep(in.half_width_px - 0.60, in.half_width_px + 0.60, dist_px);
+  if (cov <= 0.16) { discard; }
   return vec4<f32>(in.color.rgb, in.color.a * cov);
 }
 )wgsl";
@@ -817,13 +876,22 @@ fn fs_card(in: CardOut) -> @location(0) vec4<f32> {
   let card_cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
   if (card_cov <= 0.12) { discard; }
 
-  let body_col = vec3<f32>(0.118, 0.125, 0.145);
+  let body_grad = mix(vec3<f32>(0.118, 0.128, 0.154), vec3<f32>(0.095, 0.103, 0.126),
+                      clamp((in.local_pos.y - 30.0) / max(in.size.y - 30.0, 1.0), 0.0, 1.0));
+  // Subtle ambient header tint bleed at the top of the card body
+  let bleed = exp(-max(in.local_pos.y - 30.0, 0.0) * 0.09) * 0.085;
+  let body_col = mix(body_grad, in.header_color.rgb, bleed);
+
   let hdr_edge = smoothstep(29.5, 30.5, in.local_pos.y);
-  let hdr_grad = in.header_color.rgb * mix(1.08, 0.88, clamp(in.local_pos.y / 30.0, 0.0, 1.0));
+  let hdr_grad = in.header_color.rgb * mix(1.12, 0.85, clamp(in.local_pos.y / 30.0, 0.0, 1.0));
   var fill_col = mix(hdr_grad, body_col, hdr_edge);
 
+  // Subtle top inner specular hairline across the header
+  let top_hi = (1.0 - smoothstep(0.5, 2.2, in.local_pos.y * cam.zoom)) * (1.0 - hdr_edge) * 0.22;
+  fill_col = mix(fill_col, vec3<f32>(1.0), top_hi);
+
   let div_px = abs(in.local_pos.y - 30.0) * cam.zoom;
-  let div_mask = (1.0 - smoothstep(0.4, 1.2, div_px)) * 0.25;
+  let div_mask = (1.0 - smoothstep(0.4, 1.2, div_px)) * 0.28;
   fill_col = mix(fill_col, vec3<f32>(1.0), div_mask);
 
   if (has_slot) {
@@ -895,7 +963,7 @@ fn vs_marker(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
   if (cam.hovered_marker != 0xFFFFFFFFu && m_idx == cam.hovered_marker) { mstate = mstate | 1u; }
   if (cam.snap_marker != 0xFFFFFFFFu && m_idx == cam.snap_marker) { mstate = mstate | 2u; }
 
-  let owner_card = m.marker_flags >> 2u;
+  let owner_card = m.marker_flags >> 3u;
   var out: MarkerOut;
   out.pos = vec4<f32>(world_to_ndc(m.world_x + local_p.x, m.world_y + local_p.y, cam),
                       card_detail_z(owner_card, cam), 1.0);
@@ -910,6 +978,7 @@ fn vs_marker(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
 fn fs_marker(in: MarkerOut) -> @location(0) vec4<f32> {
   let is_right = (in.marker_flags & 1u) != 0u;
   let is_chevron = (in.marker_flags & 2u) != 0u;
+  let is_connected = (in.marker_flags & 4u) != 0u;
   let is_hovered = (in.marker_state & 1u) != 0u;
   let is_snap = (in.marker_state & 2u) != 0u;
 
@@ -917,12 +986,12 @@ fn fs_marker(in: MarkerOut) -> @location(0) vec4<f32> {
   if (is_chevron) {
     let sx = select(-in.local_p.x, in.local_p.x, is_right);
     let sy = abs(in.local_p.y);
-    let d_left = -sx - 5.0;
-    let d_top = sy - 5.0;
-    let d_nose = ((sx - 2.5) + sy - 5.0) * 0.70710678;
+    let d_left = -sx - 4.5;
+    let d_top = sy - 4.5;
+    let d_nose = ((sx - 1.75) + sy - 4.5) * 0.70710678;
     d_world = max(max(d_left, d_top), d_nose);
   } else {
-    d_world = length(in.local_p) - 4.75;
+    d_world = length(in.local_p) - 4.5;
   }
   let d_px = d_world * cam.zoom;
   let cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
@@ -930,7 +999,7 @@ fn fs_marker(in: MarkerOut) -> @location(0) vec4<f32> {
   var ring_cov = 0.0;
   var ring_col = vec3<f32>(0.49, 0.83, 0.99);
   if (is_snap || is_hovered) {
-    let r_dist = (length(in.local_p) - select(8.0, 9.0, is_snap)) * cam.zoom;
+    let r_dist = (length(in.local_p) - select(7.8, 8.8, is_snap)) * cam.zoom;
     let ring_w = select(1.4, 2.0, is_snap);
     ring_cov = (1.0 - smoothstep(ring_w - 0.6, ring_w + 0.6, abs(r_dist))) * select(0.75, 1.0, is_snap);
     if (is_snap) {
@@ -943,11 +1012,26 @@ fn fs_marker(in: MarkerOut) -> @location(0) vec4<f32> {
 
   var col = in.color.rgb;
   if (is_chevron) {
-    let inner = 1.0 - smoothstep(-2.0, -1.0, d_px);
-    col = mix(vec3<f32>(1.0), vec3<f32>(0.18, 0.20, 0.24), inner * 0.65);
+    if (is_connected) {
+      // Connected Exec pin lights up: solidly filled with border color + crisp bright edge
+      let rim = smoothstep(-1.6, -0.3, d_px);
+      col = mix(in.color.rgb * 0.95, min(in.color.rgb * 1.15 + vec3<f32>(0.08), vec3<f32>(1.0)), rim);
+    } else {
+      // Unconnected Exec pin: crisp white border with dark hollow interior
+      let inner = 1.0 - smoothstep(-2.0, -1.0, d_px);
+      col = mix(in.color.rgb, vec3<f32>(0.11, 0.125, 0.155), inner * 0.88);
+    }
   } else {
-    let rim = smoothstep(-1.5, -0.3, d_px);
-    col = mix(col, min(col * 1.35 + vec3<f32>(0.15), vec3<f32>(1.0)), rim * 0.55);
+    if (is_connected) {
+      // Connected Data pin: solid filled vibrant dot with subtle bright rim
+      let rim = smoothstep(-1.5, -0.3, d_px);
+      col = mix(col, min(col * 1.35 + vec3<f32>(0.15), vec3<f32>(1.0)), rim * 0.55);
+    } else {
+      // Unconnected Data pin: vibrant colored ring with softly tinted dark core
+      let inner = 1.0 - smoothstep(-2.1, -1.1, d_px);
+      let core = mix(vec3<f32>(0.10, 0.11, 0.14), col, 0.26);
+      col = mix(col, core, inner);
+    }
   }
   if (is_hovered || is_snap) {
     col = min(col * 1.35 + vec3<f32>(0.18), vec3<f32>(1.0));
