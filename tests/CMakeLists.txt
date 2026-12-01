@@ -2,6 +2,7 @@ set(IAVIS_TEST_SOURCES
     "cpp/main.cpp"
     "cpp/iavis-spatial_test.cpp"
     "cpp/iavis-text_test.cpp"
+    "cpp/iavis-scene2d_test.cpp"
 )
 
 add_executable(IAVisTestSuite ${IAVIS_TEST_SOURCES})

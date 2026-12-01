@@ -61,4 +61,110 @@ export namespace iavis
   // Appends packed GlyphQuad instances for a single text run into `out_glyphs` (up to `max_glyphs`).
   auto emit_text(au::StringView text, f32 x, f32 center_y, f32 font_size, f32 max_width, u32 rgba, TextAlign align,
                  u32 owner_id, u32 max_glyphs, au::Vec<GlyphQuad> &out_glyphs) -> void;
+
+  // Caches laid-out glyph runs per owner (a card, a label, ...) between frames.
+  //
+  // A run is stored relative to the owner's origin and keyed by a caller-computed 64-bit
+  // content key (hash whatever changes the text: strings, widths, colors, flags). emit() copies
+  // the cached run shifted to the current origin, or calls layout(origin_x, origin_y, out) to lay
+  // it out again when the key changed. Moving an owner therefore costs a copy, not a layout.
+  // Stale runs are never reused; once MAX_POOL_GLYPHS accumulate the cache starts over.
+  class TextRunCache
+  {
+public:
+    static constexpr u32 MAX_POOL_GLYPHS = 1u << 18; // 8 MB of quads
+
+    // Call once per frame. A different `generation` (owner ids were reassigned, e.g. a new scene)
+    // drops every run.
+    auto begin_frame(u64 generation) -> void
+    {
+      last_hits = 0;
+      last_misses = 0;
+      if (generation != m_generation)
+      {
+        clear();
+        m_generation = generation;
+      }
+    }
+
+    auto clear() -> void
+    {
+      m_runs.clear();
+      m_pool.clear();
+    }
+
+    // Appends the owner's glyphs to `out` (never past max_glyphs in total).
+    template<typename LayoutFn>
+    auto emit(u32 owner, u64 key, f32 origin_x, f32 origin_y, u32 max_glyphs, au::Vec<GlyphQuad> &out,
+              LayoutFn &&layout) -> void
+    {
+      if (out.size() >= max_glyphs)
+        return;
+      Run *run = m_runs.find(owner);
+      if (run == nullptr || run->key != key)
+      {
+        ++last_misses;
+        m_scratch.clear();
+        layout(origin_x, origin_y, m_scratch);
+        const u32 count = static_cast<u32>(m_scratch.size());
+        if (m_pool.size() + count > MAX_POOL_GLYPHS)
+        {
+          clear();
+          run = nullptr;
+        }
+        const u32 start = static_cast<u32>(m_pool.size());
+        for (const GlyphQuad &g : m_scratch)
+        {
+          GlyphQuad rel = g;
+          rel.x -= origin_x;
+          rel.y -= origin_y;
+          m_pool.push_back(rel);
+        }
+        const Run fresh{.key = key, .start = start, .count = count};
+        if (run == nullptr)
+        {
+          m_runs.insert(owner, fresh);
+          run = m_runs.find(owner);
+        }
+        else
+        {
+          *run = fresh;
+        }
+      }
+      else
+      {
+        ++last_hits;
+      }
+
+      const usize n = (run->count < max_glyphs - out.size()) ? run->count : (max_glyphs - out.size());
+      for (usize i = 0; i < n; ++i)
+      {
+        GlyphQuad g = m_pool[run->start + i];
+        g.x += origin_x;
+        g.y += origin_y;
+        out.push_back(g);
+      }
+    }
+
+    [[nodiscard]] auto pool_glyphs() const noexcept -> u32
+    {
+      return static_cast<u32>(m_pool.size());
+    }
+
+    u32 last_hits = 0;
+    u32 last_misses = 0;
+
+private:
+    struct Run
+    {
+      u64 key = 0;
+      u32 start = 0;
+      u32 count = 0;
+    };
+
+    au::HashMap<u32, Run> m_runs;
+    au::Vec<GlyphQuad> m_pool;
+    au::Vec<GlyphQuad> m_scratch;
+    u64 m_generation = ~0ULL;
+  };
 } // namespace iavis
