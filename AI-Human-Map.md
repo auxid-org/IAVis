@@ -8,24 +8,24 @@ This file records which parts of IAVis were written by people and which by AI, a
 
 | | Human | Claude Opus 5.5 | Gemini 4 Neon | All AI |
 | --- | --- | --- | --- | --- |
-| Whole repository, 14,477 lines | **19.5%** | 18.6% | 61.9% | **80.5%** |
-| Library only, 11,313 lines | **16.0%** | 10.6% | 73.4% | **84.0%** |
-| AI commits | | 20 | 8 | 28 |
+| Whole repository, 15,152 lines | **18.8%** | 22.1% | 59.1% | **81.2%** |
+| Library only, 11,719 lines | **15.6%** | 13.5% | 70.9% | **84.4%** |
+| AI commits | | 24 | 8 | 32 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
-These numbers follow moved and copied lines back to their source. Without that, AI is 80.7% of the repository instead of 80.5%.
+These numbers follow moved and copied lines back to their source. Without that, AI is 82.1% of the repository instead of 81.2%.
 
 ## By area
 
 | Area | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon | Files with no AI code commits |
 | --- | --- | --- | --- | --- | --- |
-| Library | 11,313 | 1,815 (16.0%) | 1,194 (10.6%) | 8,304 (73.4%) | 0 of 22 |
-| Examples | 751 | 338 (45.0%) | 409 (54.5%) | 4 (0.5%) | 1 of 8 |
-| Build files and presets | 481 | 303 (63.0%) | 47 (9.8%) | 131 (27.2%) | 5 of 12 |
+| Library | 11,719 | 1,831 (15.6%) | 1,584 (13.5%) | 8,304 (70.9%) | 0 of 23 |
+| Examples | 980 | 342 (34.9%) | 634 (64.7%) | 4 (0.4%) | 1 of 10 |
+| Build files and presets | 518 | 302 (58.3%) | 89 (17.2%) | 127 (24.5%) | 5 of 13 |
 | CI, tools and config | 1,561 | 237 (15.2%) | 889 (57.0%) | 435 (27.9%) | 6 of 17 |
-| README and docs | 371 | 136 (36.7%) | 152 (41.0%) | 83 (22.4%) | 2 of 5 |
-| **Total** | 14,477 | 2,829 (19.5%) | 2,691 (18.6%) | 8,957 (61.9%) | 14 of 64 |
+| README and docs | 374 | 136 (36.4%) | 158 (42.2%) | 80 (21.4%) | 2 of 5 |
+| **Total** | 15,152 | 2,848 (18.8%) | 3,354 (22.1%) | 8,950 (59.1%) | 14 of 68 |
 
 ## Files with AI-written lines
 
@@ -36,17 +36,23 @@ Each count is the number of lines that survive today. The few human lines in fil
 | File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon | What the AI wrote |
 | --- | --- | --- | --- | --- | --- |
 | [src/cpp/canvas2d.cpp](src/cpp/canvas2d.cpp) | 1,223 | 3 (0%) | 75 | 1,145 | GPU-driven 2D canvas renderer over IAGHI (compute culling, partial patching, dual WGSL/GLSL pipelines) |
+| [src/cpp/context.cpp](src/cpp/context.cpp) | 161 | 114 (71%) | 47 | 0 | Shared context setup helpers (finish_context) and create_context_async() for async WebGPU device creation |
+| [src/cpp/pipelines.cpp](src/cpp/pipelines.cpp) | 542 | 462 (85%) | 80 | 0 | WebGPU pipeline and WGSL shader setup for the 3D main and shadow passes |
+| [src/cpp/scene.cpp](src/cpp/scene.cpp) | 322 | 246 (76%) | 76 | 0 | Per-texture bind groups, geometry/texture draw batching (draw_batches), and WebGPU shadow-pass binding split |
 | [src/cpp/scene2d.cpp](src/cpp/scene2d.cpp) | 515 | 0 (0%) | 511 | 4 | LiveRectIndex2D (pending items, rebuild policy) and Scene2D editing: incidence, move, hide/restore, selection, picking |
 | [src/cpp/spatial.cpp](src/cpp/spatial.cpp) | 495 | 0 (0%) | 51 | 444 | Morton-ordered FlatBvh build, incremental refit, frustum query, hit-test, and LOD 2 cluster emission |
 | [src/cpp/text.cpp](src/cpp/text.cpp) | 83 | 0 (0%) | 0 | 83 | SDF font atlas accessor, ASCII text measurement, and instanced GlyphQuad layout packer |
 | [src/hpp/canvas2d_shaders_glsl.hpp](src/hpp/canvas2d_shaders_glsl.hpp) | 711 | 0 (0%) | 25 | 686 | Vulkan GLSL 450 compute and graphics shaders for Canvas2D |
 | [src/hpp/canvas2d_shaders_wgsl.hpp](src/hpp/canvas2d_shaders_wgsl.hpp) | 1,072 | 0 (0%) | 44 | 1,028 | WebGPU WGSL compute and graphics shaders for Canvas2D |
+| [src/hpp/iavis3d_shaders_wgsl.hpp](src/hpp/iavis3d_shaders_wgsl.hpp) | 169 | 0 (0%) | 169 | 0 | WebGPU WGSL main and shadow pass shaders for the 3D renderer |
 | [src/hpp/iavis_font_atlas.LICENSE.txt](src/hpp/iavis_font_atlas.LICENSE.txt) | 76 | 0 (0%) | 76 | 0 | Source note for the atlas plus Adobe's copyright line and the SIL Open Font License 1.1 text, copied from adobe-fonts/source-sans |
 | [src/hpp/iavis_font_atlas.hpp](src/hpp/iavis_font_atlas.hpp) | 4,212 | 0 (0%) | 0 | 4,212 | Generated embedded 512x192 R8 SDF ASCII font atlas data and glyph metrics |
 | [src/modules/iavis-canvas2d.cppm](src/modules/iavis-canvas2d.cppm) | 198 | 0 (0%) | 3 | 195 | Public iavis.canvas2d module interface (Canvas2D, scene data and frame params; re-exports iavis.scene2d) |
+| [src/modules/iavis-internal.cppm](src/modules/iavis-internal.cppm) | 215 | 208 (97%) | 7 | 0 | WebGPU per-texture bind-group layout and table fields on Context_T and Scene_T, plus layout cleanup |
 | [src/modules/iavis-scene2d.cppm](src/modules/iavis-scene2d.cppm) | 378 | 0 (0%) | 265 | 113 | iavis.scene2d interface: the Card2D/Marker2D/Bezier2D record types (moved from canvas2d), LiveRectIndex2D, Scene2D |
 | [src/modules/iavis-spatial.cppm](src/modules/iavis-spatial.cppm) | 396 | 0 (0%) | 47 | 349 | Public iavis.spatial module interface (Camera2D, Aabb2D, Bezier helpers, Cluster2D, FlatBvh) |
 | [src/modules/iavis-text.cppm](src/modules/iavis-text.cppm) | 142 | 0 (0%) | 97 | 45 | Public iavis.text module interface (SdfAtlasInfo, GlyphQuad, measure_text, emit_text); the AI added TextRunCache |
+| [src/modules/iavis.cppm](src/modules/iavis.cppm) | 270 | 259 (96%) | 11 | 0 | create_context_async() declaration and doc comment on the public iavis module |
 
 ### Examples
 
@@ -59,17 +65,20 @@ Each count is the number of lines that survive today. The few human lines in fil
 | [examples/unlit-cube/cpp/main.cpp](examples/unlit-cube/cpp/main.cpp) | 80 | 79 (99%) | 1 | 0 |
 | [examples/webgpu-canvas2d/cpp/main.cpp](examples/webgpu-canvas2d/cpp/main.cpp) | 292 | 0 (0%) | 288 | 4 |
 | [examples/webgpu-canvas2d/index.html](examples/webgpu-canvas2d/index.html) | 86 | 0 (0%) | 86 | 0 |
+| [examples/webgpu-cube/cpp/main.cpp](examples/webgpu-cube/cpp/main.cpp) | 160 | 4 (2%) | 156 | 0 |
+| [examples/webgpu-cube/index.html](examples/webgpu-cube/index.html) | 69 | 0 (0%) | 69 | 0 |
 
 ### Build files and presets
 
 | File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon |
 | --- | --- | --- | --- | --- |
-| [CMakeLists.txt](CMakeLists.txt) | 48 | 32 (67%) | 1 | 15 |
+| [CMakeLists.txt](CMakeLists.txt) | 49 | 32 (65%) | 5 | 12 |
 | [CMakePresets.json](CMakePresets.json) | 181 | 164 (91%) | 0 | 17 |
-| [cmake/find_deps.cmake](cmake/find_deps.cmake) | 42 | 19 (45%) | 4 | 19 |
-| [examples/CMakeLists.txt](examples/CMakeLists.txt) | 11 | 4 (36%) | 7 | 0 |
+| [cmake/find_deps.cmake](cmake/find_deps.cmake) | 43 | 18 (42%) | 7 | 18 |
+| [examples/CMakeLists.txt](examples/CMakeLists.txt) | 14 | 4 (29%) | 10 | 0 |
 | [examples/webgpu-canvas2d/CMakeLists.txt](examples/webgpu-canvas2d/CMakeLists.txt) | 30 | 0 (0%) | 30 | 0 |
-| [src/CMakeLists.txt](src/CMakeLists.txt) | 100 | 31 (31%) | 4 | 65 |
+| [examples/webgpu-cube/CMakeLists.txt](examples/webgpu-cube/CMakeLists.txt) | 29 | 0 (0%) | 29 | 0 |
+| [src/CMakeLists.txt](src/CMakeLists.txt) | 103 | 31 (30%) | 7 | 65 |
 | [tests/CMakeLists.txt](tests/CMakeLists.txt) | 16 | 0 (0%) | 1 | 15 |
 
 ### CI, tools and config
@@ -92,22 +101,17 @@ Each count is the number of lines that survive today. The few human lines in fil
 
 | File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon |
 | --- | --- | --- | --- | --- |
-| [README.md](README.md) | 205 | 37 (18%) | 85 | 83 |
+| [README.md](README.md) | 208 | 37 (18%) | 91 | 80 |
 | [docs/docs/index.md](docs/docs/index.md) | 111 | 61 (55%) | 50 | 0 |
 | [web/iavis-canvas/README.md](web/iavis-canvas/README.md) | 17 | 0 (0%) | 17 | 0 |
 
 AI commits changed these files too, but none of their lines survive:
 
-- `src/cpp/context.cpp` (Claude Opus 5.5)
 - `src/cpp/entity.cpp` (Claude Opus 5.5)
 - `src/cpp/geometry.cpp` (Claude Opus 5.5)
 - `src/cpp/material.cpp` (Claude Opus 5.5)
-- `src/cpp/pipelines.cpp` (Claude Opus 5.5)
-- `src/cpp/scene.cpp` (Claude Opus 5.5)
 - `src/cpp/texture.cpp` (Claude Opus 5.5)
 - `src/modules/iavis-definitions.cppm` (Claude Opus 5.5)
-- `src/modules/iavis-internal.cppm` (Claude Opus 5.5)
-- `src/modules/iavis.cppm` (Claude Opus 5.5)
 
 ## Files with no AI code commits
 
@@ -124,6 +128,10 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `d233ddc` | 2026-12-01 | Claude Opus 5.5 | Claude | [DEPS]: Pin IAGHI To The depth_texture Branch (auxid-org/IAGHI#5) |
+| `7e76b38` | 2026-12-01 | Claude Opus 5.5 | Claude | [DOCS]: Document The WebGPU 3D Renderer And Cube Sample |
+| `8cd956e` | 2026-12-01 | Claude Opus 5.5 | Claude | [SRC]: Port The 3D Renderer To WebGPU |
+| `7a3b430` | 2026-12-01 | Claude Opus 5.5 | Claude | [EXAMPLES]: Add The WebGPU Cube Sample |
 | `861aef5` | 2026-12-01 | Claude Opus 5.5 | Claude | [SRC]: Scene2D::finalize Can Skip The BVH Build |
 | `29f3bfd` | 2026-12-01 | Claude Opus 5.5 | Claude | [SRC]: attachCanvasInput Listens Only For Handlers It Was Given |
 | `14a7253` | 2026-12-01 | Claude Opus 5.5 | Claude | [EXAMPLES]: Rebuild The Canvas2D Sample On Scene2D, Add @iavis/canvas |
