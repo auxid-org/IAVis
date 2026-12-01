@@ -207,7 +207,7 @@ public:
     static constexpr u32 MAX_VISIBLE_GLYPHS = 262144u;
     static constexpr u32 INITIAL_OVERLAY_PRIM_CAPACITY = 256u;
     static constexpr u32 MAX_OVERLAY_PRIMS = 65536u;
-    static constexpr u64 PATCH_STAGING_BYTES = 16384u; // 16 KB partial update staging budget
+    static constexpr u64 PATCH_STAGING_BYTES = 16384u; // 16 KB partial update staging budget per frame in flight
 
     Canvas2D() = default;
     ~Canvas2D()
@@ -274,7 +274,7 @@ private:
                                       const char *debug_name) -> au::Result<void>;
     auto ensure_glyph_buffer_capacity(u32 required_glyphs) -> au::Result<void>;
     auto ensure_overlay_prim_capacity(u32 required_prims) -> au::Result<void>;
-    auto prepare_dirty_patches(const Canvas2DSceneData &scene, DirtyPatches2D &dirty,
+    auto prepare_dirty_patches(const Canvas2DSceneData &scene, DirtyPatches2D &dirty, u64 staging_slot_offset,
                                au::Vec<PendingCopy> &out_copies) -> bool;
 
     ghi::Device m_device{nullptr};

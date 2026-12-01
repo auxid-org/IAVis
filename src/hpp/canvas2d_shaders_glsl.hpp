@@ -44,7 +44,7 @@ layout(set = 0, binding = 0) uniform CameraUniforms {
   uint dragging_card;
   uint prim_count;
   uint max_vis_prims;
-  uint pad0;
+  uint output_is_srgb;
   uint pad1;
 } cam;
 
@@ -118,6 +118,19 @@ float bezier_z(uint edge_idx, bool is_priority) {
   if (is_priority) return 0.525;
   float total = float(max(cam.bezier_count + 2u, 1000u));
   return 0.94 - (float(edge_idx) / total) * 0.40;
+}
+
+// The palette is authored as sRGB-encoded colours. When the render target is an sRGB format the GPU
+// encodes on write, so decode first or everything comes out washed out.
+vec3 srgb_to_linear(vec3 c) {
+  vec3 lo = c / 12.92;
+  vec3 hi = pow((c + vec3(0.055)) / 1.055, vec3(2.4));
+  return mix(hi, lo, lessThanEqual(c, vec3(0.04045)));
+}
+
+vec4 encode_output(vec4 c) {
+  if (cam.output_is_srgb != 0u) return vec4(srgb_to_linear(clamp(c.rgb, vec3(0.0), vec3(1.0))), c.a);
+  return c;
 }
 
 float sd_rounded_box(vec2 p, vec2 b, float r) {
@@ -287,7 +300,7 @@ void main() {
   col = mix(col, vec3(0.52, 0.62, 0.78), clamp(max(d1, max(d2, d3)), 0.0, 0.42));
   col = mix(col, vec3(0.34, 0.54, 0.85), (1.0 - smoothstep(0.4, 1.35, abs(wp.x) * cam.zoom)) * 0.22);
   col = mix(col, vec3(0.34, 0.54, 0.85), (1.0 - smoothstep(0.4, 1.35, abs(wp.y) * cam.zoom)) * 0.22);
-  out_color = vec4(col, 1.0);
+  out_color = encode_output(vec4(col, 1.0));
 }
 )glsl";
 
@@ -330,7 +343,7 @@ void main() {
   float heat = clamp(in_density * 1.15, 0.25, 1.0);
   vec3 body = mix(vec3(0.10, 0.14, 0.20), in_col.rgb * 1.15 + vec3(0.08, 0.12, 0.18), heat);
   vec3 bcol = min(in_col.rgb * 1.45 + vec3(0.2), vec3(1.0));
-  out_color = vec4(mix(body, bcol, border * 0.7), alpha * (0.68 + 0.28 * heat));
+  out_color = encode_output(vec4(mix(body, bcol, border * 0.7), alpha * (0.68 + 0.28 * heat)));
 }
 )glsl";
 
@@ -410,12 +423,12 @@ void main() {
     float cm = 1.0 - smoothstep(in_half_w - 0.55, in_half_w + 0.55, d);
     vec3 crgb = in_col.rgb;
     if (in_hi != 0u) crgb *= (0.88 + 0.12 * sin((in_t * 14.0 - cam.time_sec * 5.0) * 3.14159));
-    out_color = vec4(mix(vec3(0.032, 0.038, 0.052), crgb, cm), mix(0.78, in_col.a, cm) * ocov);
+    out_color = encode_output(vec4(mix(vec3(0.032, 0.038, 0.052), crgb, cm), mix(0.78, in_col.a, cm) * ocov));
     return;
   }
   float cov = 1.0 - smoothstep(in_half_w - 0.60, in_half_w + 0.60, d);
   if (cov <= 0.16) discard;
-  out_color = vec4(in_col.rgb, in_col.a * cov);
+  out_color = encode_output(vec4(in_col.rgb, in_col.a * cov));
 }
 )glsl";
 
@@ -465,7 +478,7 @@ void main() {
     vec3 col = mix(vec3(0.13, 0.14, 0.17), in_hdr.rgb, step(in_local.y, 32.0));
     if (has_err) col = mix(col, vec3(0.94, 0.27, 0.27), smoothstep(-2.2, -0.3, d_px));
     else if (is_sel) col = mix(col, vec3(1.0, 0.843, 0.0), smoothstep(-2.0, -0.3, d_px));
-    out_color = vec4(col, cov * 0.98);
+    out_color = encode_output(vec4(col, cov * 0.98));
     return;
   }
   float d_px = sd_rounded_box(p, half_s, 8.0) * cam.zoom;
@@ -491,7 +504,7 @@ void main() {
   else if (is_drag) { bw = 2.5; bc = vec3(1.0, 0.92, 0.45); }
   else if (is_sel) { bw = 2.4; bc = vec3(1.0, 0.843, 0.0); }
   else if (is_hov) { bw = 1.8; bc = vec3(0.49, 0.83, 0.99); }
-  out_color = vec4(mix(fill, bc, smoothstep(-bw - 0.6, -bw + 0.6, d_px)), cov * 0.98);
+  out_color = encode_output(vec4(mix(fill, bc, smoothstep(-bw - 0.6, -bw + 0.6, d_px)), cov * 0.98));
 }
 )glsl";
 
@@ -594,7 +607,7 @@ void main() {
   if (kind != 2u && kind != 5u && border_px > 0.05 && in_border.a > 0.01) {
     col = mix(col, in_border, smoothstep(-border_px - 0.6, -border_px + 0.6, d_px));
   }
-  out_color = vec4(col.rgb, col.a * cov);
+  out_color = encode_output(vec4(col.rgb, col.a * cov));
 }
 )glsl";
 
@@ -658,7 +671,7 @@ void main() {
     else col = mix(col, mix(vec3(0.10, 0.11, 0.14), col, 0.26), 1.0 - smoothstep(-2.1, -1.1, d_px));
   }
   if (is_hov || is_snap) col = min(col * 1.35 + vec3(0.18), vec3(1.0));
-  out_color = vec4(mix(rcol, col, clamp(cov / max(ta, 1e-4), 0.0, 1.0)), ta);
+  out_color = encode_output(vec4(mix(rcol, col, clamp(cov / max(ta, 1e-4), 0.0, 1.0)), ta));
 }
 )glsl";
 
@@ -691,7 +704,7 @@ void main() {
   float w = max(fwidth(sd), 0.025);
   float alpha = smoothstep(-w, w, sd) * in_col.a;
   if (alpha <= 0.02) discard;
-  out_color = vec4(in_col.rgb, alpha);
+  out_color = encode_output(vec4(in_col.rgb, alpha));
 }
 )glsl";
 
@@ -749,7 +762,7 @@ void main() {
   float cov = 1.0 - smoothstep(in_hw - 0.7, in_hw + 0.7, abs(in_side));
   if (cov <= 0.01) discard;
   float pulse = (in_snapped == 0u) ? (0.78 + 0.22 * sin((in_t * 18.0 - cam.time_sec * 8.0) * 3.14159)) : 1.0;
-  out_color = vec4(in_col.rgb * pulse, in_col.a * cov);
+  out_color = encode_output(vec4(in_col.rgb * pulse, in_col.a * cov));
 }
 )glsl";
 
