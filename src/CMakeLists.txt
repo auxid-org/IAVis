@@ -24,7 +24,8 @@ if (IAVis_BUILD_CORE)
     target_link_libraries(IAVisCore PUBLIC libauxid)
 
     if (EMSCRIPTEN)
-        target_compile_options(IAVisCore PUBLIC -msimd128 -pthread)
+        # -pthread (or its absence, with AUXID_WASM_THREADS=OFF) comes from the libauxid target.
+        target_compile_options(IAVisCore PUBLIC -msimd128)
     endif ()
 
     if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND WIN32)

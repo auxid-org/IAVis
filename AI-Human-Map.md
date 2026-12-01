@@ -8,9 +8,9 @@ This file records which parts of IAVis were written by people and which by AI, a
 
 | | Human | Claude Opus 5.5 | Gemini 4 Neon | All AI |
 | --- | --- | --- | --- | --- |
-| Whole repository, 12,453 lines | **22.7%** | 5.4% | 71.9% | **77.3%** |
+| Whole repository, 12,454 lines | **22.7%** | 5.5% | 71.8% | **77.3%** |
 | Library only, 10,339 lines | **17.6%** | 2.1% | 80.4% | **82.4%** |
-| AI commits | | 11 | 8 | 19 |
+| AI commits | | 12 | 8 | 20 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
@@ -22,10 +22,10 @@ These numbers follow moved and copied lines back to their source. Without that, 
 | --- | --- | --- | --- | --- | --- |
 | Library | 10,339 | 1,815 (17.6%) | 216 (2.1%) | 8,308 (80.4%) | 0 of 20 |
 | Examples | 344 | 338 (98.3%) | 6 (1.7%) | 0 (0.0%) | 1 of 5 |
-| Build files and presets | 440 | 302 (68.6%) | 4 (0.9%) | 134 (30.5%) | 6 of 11 |
+| Build files and presets | 441 | 303 (68.7%) | 6 (1.4%) | 132 (29.9%) | 6 of 11 |
 | CI, tools and config | 985 | 236 (24.0%) | 327 (33.2%) | 422 (42.8%) | 6 of 13 |
 | README and docs | 345 | 136 (39.4%) | 125 (36.2%) | 84 (24.3%) | 2 of 4 |
-| **Total** | 12,453 | 2,827 (22.7%) | 678 (5.4%) | 8,948 (71.9%) | 15 of 53 |
+| **Total** | 12,454 | 2,828 (22.7%) | 680 (5.5%) | 8,946 (71.8%) | 15 of 53 |
 
 ## Files with AI-written lines
 
@@ -62,7 +62,7 @@ Each count is the number of lines that survive today. The few human lines in fil
 | [CMakeLists.txt](CMakeLists.txt) | 48 | 32 (67%) | 0 | 16 |
 | [CMakePresets.json](CMakePresets.json) | 181 | 164 (91%) | 0 | 17 |
 | [cmake/find_deps.cmake](cmake/find_deps.cmake) | 42 | 19 (45%) | 4 | 19 |
-| [src/CMakeLists.txt](src/CMakeLists.txt) | 97 | 30 (31%) | 0 | 67 |
+| [src/CMakeLists.txt](src/CMakeLists.txt) | 98 | 31 (32%) | 2 | 65 |
 | [tests/CMakeLists.txt](tests/CMakeLists.txt) | 15 | 0 (0%) | 0 | 15 |
 
 ### CI, tools and config
@@ -112,6 +112,7 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `a6ef4f7` | 2026-12-01 | Claude Opus 5.5 | Claude | [BUILD]: Take -pthread From libauxid, Allow Single-Threaded WASM |
 | `ec84b15` | 2026-12-01 | Claude Opus 5.5 | Claude | [BUILD]: Bump IAGHI For The Vulkan Per-Frame Descriptor Fix |
 | `a1b2c43` | 2026-12-01 | Claude Opus 5.5 | Claude | [CI]: Run The Unit Tests, Build For WebAssembly |
 | `211fe32` | 2026-12-01 | Claude Opus 5.5 | Claude | [FIX]: Canvas2D - Frames-In-Flight Races On Vulkan, sRGB Output |

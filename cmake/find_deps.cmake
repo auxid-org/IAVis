@@ -5,7 +5,7 @@ if (IAVis_BUILD_3D OR IAVis_BUILD_CANVAS2D)
         FetchContent_Declare(
                 IAGHI
                 GIT_REPOSITORY https://github.com/IASoft-PVT-LTD/IAGHI.git
-                GIT_TAG        1b6ba889a1992a5562bed08d738f1faa446acd86
+                GIT_TAG        222f6d9f2d2c6c757eff38d1d90bd668f0e65aef
                 OVERRIDE_FIND_PACKAGE
         )
 
