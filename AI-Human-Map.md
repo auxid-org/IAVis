@@ -10,7 +10,7 @@ This file records which parts of IAVis were written by people and which by AI, a
 | --- | --- | --- | --- | --- |
 | Whole repository, 12,454 lines | **22.7%** | 5.5% | 71.8% | **77.3%** |
 | Library only, 10,339 lines | **17.6%** | 2.1% | 80.4% | **82.4%** |
-| AI commits | | 12 | 8 | 20 |
+| AI commits | | 13 | 8 | 21 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
@@ -112,6 +112,7 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `62cd9fa` | 2026-12-01 | Claude Opus 5.5 | Claude | [BUILD]: Pin libauxid And IAGHI To Their Merge Commits |
 | `a6ef4f7` | 2026-12-01 | Claude Opus 5.5 | Claude | [BUILD]: Take -pthread From libauxid, Allow Single-Threaded WASM |
 | `ec84b15` | 2026-12-01 | Claude Opus 5.5 | Claude | [BUILD]: Bump IAGHI For The Vulkan Per-Frame Descriptor Fix |
 | `a1b2c43` | 2026-12-01 | Claude Opus 5.5 | Claude | [CI]: Run The Unit Tests, Build For WebAssembly |
