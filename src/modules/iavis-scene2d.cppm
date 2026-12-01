@@ -313,8 +313,10 @@ public:
     // Endpoints are copied from the markers; src_card / dst_card come from their owners.
     auto add_connector(u32 src_marker, u32 dst_marker, u32 rgba, u32 flags = 0u) -> u32;
 
-    // Recomputes connector endpoints, builds the incidence CSR and the BVH.
-    auto finalize() -> void;
+    // Recomputes connector endpoints, link counts and the incidence CSR, and builds the BVH (unless
+    // `build_index` is false, for a caller that adopts a saved tree). Call it on an empty scene too
+    // before editing it, so later additions are linked and patched incrementally.
+    auto finalize(bool build_index = true) -> void;
 
     [[nodiscard]] auto card_count() const noexcept -> u32
     {

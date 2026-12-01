@@ -230,7 +230,7 @@ namespace iavis
     return id;
   }
 
-  auto Scene2D::finalize() -> void
+  auto Scene2D::finalize(bool build_index) -> void
   {
     const u32 n = card_count();
     const u32 mc = marker_count();
@@ -289,7 +289,10 @@ namespace iavis
         card_adj[cursor[z.dst_card]++] = b;
     }
 
-    index.build(card_items(), CARD_FLAG_HIDDEN);
+    if (build_index)
+      index.build(card_items(), CARD_FLAG_HIDDEN);
+    else
+      index.clear();
     m_finalized = true;
   }
 
