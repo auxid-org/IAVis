@@ -22,7 +22,7 @@ IAVis is split into three CMake targets so you only pull the dependencies your p
 | --- | --- | --- | --- | --- |
 | `IAVisCore` (`IAVis::Core`) | `iavis.spatial`, `iavis.text` | `libauxid` | Linux, Windows, macOS, WASM | Precision `f64` `Camera2D`, `Aabb2D`, cubic Bézier geometry, Morton-ordered `FlatBvh` (`O(N)` radix build, `O(log N)` refit & frustum/hit-test queries, LOD 2 cluster emission), embedded `R8` SDF font atlas, `measure_text`, `emit_text` |
 | `IAVisCanvas2D` (`IAVis::Canvas2D`) | `iavis.canvas2d` | `IAVisCore`, `IAGHI` | Linux/Windows (Vulkan GLSL 450), WebAssembly (WebGPU WGSL) | GPU-driven million-element 2D canvas with compute frustum culling, 16 KB incremental buffer patching, `D32Sfloat` Z-ordering, generic SDF `Primitive2D` shapes, optimized `Card2D` / `Marker2D` / `Bezier2D` / `Cluster2D` / `GlyphQuad` / `OverlayWire2D` pipelines, and multi-scale blueprint grid |
-| `IAVis` (`IAVis::IAVis`) | `iavis`, `iavis.definitions` | `IAVisCore`, `IAVisCanvas2D`, `IAGHI`, `glm` | Linux, Windows (Vulkan 1.3) | Real-time 3D scene renderer with meshes, textures, Blinn-Phong lighting, shadow mapping, instancing, and off-screen readback |
+| `IAVis` (`IAVis::IAVis`) | `iavis`, `iavis.definitions` | `IAVisCore`, `IAVisCanvas2D`, `IAGHI`, `glm` | Linux, Windows (Vulkan 1.3), WebAssembly (WebGPU WGSL) | Real-time 3D scene renderer with meshes, textures, Blinn-Phong lighting, shadow mapping, instancing, and off-screen readback |
 
 ## Quick start (3D Vulkan)
 
@@ -127,11 +127,11 @@ auto main(int, char **) -> int
 }
 ```
 
-SDL3 isn't required. The callback only has to return a `VkSurfaceKHR`, so GLFW and others work too. Without a callback, IAVis renders off-screen and `copy_backbuffer_to_cpu` reads the image back.
+SDL3 isn't required. The callback only has to return a `VkSurfaceKHR`, so GLFW and others work too. Without a callback, IAVis renders off-screen and `copy_backbuffer_to_cpu` reads the image back. In the browser (WebGPU), return a `WGPUSurface` from the callback and call `iavis::create_context_async(info, callback)` instead of `create_context`, because device creation is asynchronous.
 
 ## Quick start (2D Canvas / WebAssembly + WebGPU)
 
-When building for Emscripten (`WebGPU`) or a 2D-only desktop tool, disable the 3D target so `glm` and `SDL` are not fetched:
+On Emscripten, `IAVis_BUILD_3D` defaults to `OFF` when IAVis is a subproject. For a 2D-only desktop tool, disable the 3D target so `glm` and `SDL` are not fetched:
 
 ```cmake
 set(IAVis_BUILD_3D OFF CACHE BOOL "" FORCE)
@@ -185,6 +185,8 @@ IAVis and everything linked into it use Auxid's compile flags: no exceptions and
 ## What's in it
 
 ### 3D Renderer (`import iavis;`)
+- **Backends and async setup.** Runs on Vulkan 1.3 (GLSL 450) and WebGPU on Emscripten (WGSL). Use `iavis::create_context_async(info, callback)` in the browser, where WebGPU device creation is asynchronous.
+- **WebGPU limits.** Core WebGPU has no bindless texture arrays or combined image samplers. Each diffuse texture uses its own bind group (draws batch by geometry, then texture), and the shadow map is read as a depth texture with `textureLoad` (requiring IAGHI with `BindingLayoutEntry::depth_texture`).
 - **Geometry.** Built-in quad, cube, sphere and cylinder, or your own vertices and indices.
 - **Materials and textures.** A diffuse texture with a tint. Textures load from files or raw pixels, with mipmaps.
 - **Lights.** Up to four lights with Blinn-Phong shading, and optional shadow mapping for the first one.
@@ -213,6 +215,7 @@ The WebGPU samples build with the `IAVis-wasm32-emscripten` preset:
 | Example | Shows |
 | --- | --- |
 | [webgpu-canvas2d](examples/webgpu-canvas2d/cpp/main.cpp) | 3,000 cards with ports and connectors on `Canvas2D` and `Scene2D`. SDF labels (cached with `TextRunCache`) at LOD 0, GPU culling at LOD 1, BVH clusters at LOD 2. Hit-testing, Shift+click multi-select, dragging through dirty patches, double-click to add a card, Delete to hide the selection. The page uses [@iavis/canvas](web/iavis-canvas/README.md) |
+| [webgpu-cube](examples/webgpu-cube/cpp/main.cpp) | Rotating checker cube over a floor, one light with shadow mapping (`S` toggles shadows) |
 
 A threaded WASM build (the default) needs a cross-origin isolated page, so serve the output with [serve.py](examples/serve.py), which adds the COOP/COEP headers:
 
@@ -220,7 +223,7 @@ A threaded WASM build (the default) needs a cross-origin isolated page, so serve
 python3 examples/serve.py out/build/IAVis-wasm32-emscripten/bin/Release
 ```
 
-Then open `http://localhost:8000/iavis-webgpu-canvas2d.html` in a browser with WebGPU.
+Then open `http://localhost:8000/iavis-webgpu-canvas2d.html` or `http://localhost:8000/iavis-webgpu-cube.html` in a browser with WebGPU.
 
 ## Building & Testing
 
@@ -230,7 +233,7 @@ Then open `http://localhost:8000/iavis-webgpu-canvas2d.html` in a browser with W
 | --- | --- | --- | --- |
 | `IAVis_BUILD_CORE` | `ON` | `ON` | Build `IAVisCore` (`iavis.spatial`, `iavis.text`) |
 | `IAVis_BUILD_CANVAS2D` | `ON` | `ON` | Build `IAVisCanvas2D` (`iavis.canvas2d`) |
-| `IAVis_BUILD_3D` | `ON` | `OFF` | Build 3D Vulkan `IAVis` target |
+| `IAVis_BUILD_3D` | `ON` | `ON` (standalone), `OFF` (subproject) | Build 3D `IAVis` target (Vulkan / WebGPU) |
 | `IAVis_BUILD_TESTS` | `ON` (top-level) | `OFF` | Build `IAVisTestSuite` (`iavis.spatial` & `iavis.text` tests) |
 | `IAVis_BUILD_EXAMPLES` | `ON` (top-level) | `ON` (top-level) | Build the examples: 3D SDL3 ones on desktop, WebGPU ones on Emscripten |
 
