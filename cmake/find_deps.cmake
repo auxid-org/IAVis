@@ -11,7 +11,8 @@ if (IAVis_BUILD_3D OR IAVis_BUILD_CANVAS2D)
 
         set(IAGHI_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
         if (EMSCRIPTEN)
-            set(IAGHI_BUILD_UTILS OFF CACHE BOOL "Build IAGHI utility module" FORCE)
+            # The 3D renderer needs the utils for image upload; its shaders are WGSL, so never GLSL.
+            set(IAGHI_BUILD_UTILS ${IAVis_BUILD_3D} CACHE BOOL "Build IAGHI utility module" FORCE)
             set(IAGHI_BUILD_UTILS_GLSL OFF CACHE BOOL "Build GLSL-to-SPIR-V compiler in GHI Utils" FORCE)
         else ()
             set(IAGHI_BUILD_UTILS ON CACHE BOOL "Build IAGHI utility module (GLSL, image upload)" FORCE)
@@ -35,7 +36,7 @@ if (IAVis_BUILD_3D)
         FetchContent_MakeAvailable(glm)
     endif ()
 
-    if (IAVis_BUILD_EXAMPLES)
+    if (IAVis_BUILD_EXAMPLES AND NOT EMSCRIPTEN)
         FetchContent_Declare(
                 SDL
                 GIT_REPOSITORY https://github.com/libsdl-org/SDL

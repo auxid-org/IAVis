@@ -28,6 +28,50 @@ import iavis.internal;
 
 namespace iavis
 {
+  namespace
+  {
+    [[nodiscard]] auto entity_texture(const Scene_T &scene, const EntityData &entity) -> u32
+    {
+      const auto m = static_cast<u32>(entity.material);
+      return (m < scene.materials.size()) ? scene.materials[m].diffuse_index : 0u;
+    }
+
+    // Draws the first `total` sorted entities as instanced runs of the same geometry, splitting runs
+    // on texture changes too when `texture_group` is given (WebGPU binds one texture per group).
+    auto draw_batches(ghi::CommandBuffer cmd, Scene_T &scene, u32 total, ghi::Pipeline pipeline, i32 texture_group)
+        -> void
+    {
+      u32 first = 0;
+      while (first < total)
+      {
+        const EntityData &head = scene.entities[scene.sorted_entities[first]];
+        const GeometryData *geometry = head.geometry_data;
+        const u32 texture = entity_texture(scene, head);
+        u32 count = 1;
+        while (first + count < total)
+        {
+          const EntityData &next = scene.entities[scene.sorted_entities[first + count]];
+          if (next.geometry_data != geometry || (texture_group >= 0 && entity_texture(scene, next) != texture))
+            break;
+          ++count;
+        }
+
+        if (texture_group >= 0)
+        {
+          const bool bound = texture < scene.texture_tables.size() && scene.texture_tables[texture];
+          const ghi::DescriptorTable table = bound ? scene.texture_tables[texture] : scene.texture_tables[0];
+          ghi::cmd_bind_descriptor_table(cmd, static_cast<u32>(texture_group), pipeline, table, Span<const u32>{});
+        }
+        const ghi::Buffer vertex_buffers[] = {geometry->vertex_buffer};
+        const u64 vertex_offsets[] = {0};
+        ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
+        ghi::cmd_bind_index_buffer(cmd, geometry->index_buffer, 0, true);
+        ghi::cmd_draw_indexed(cmd, geometry->index_count, count, 0, 0, first);
+        first += count;
+      }
+    }
+  } // namespace
+
   auto create_scene(Context &context) -> Result<Scene>
   {
     au::memory::HeapAllocator alloc;
@@ -79,7 +123,9 @@ namespace iavis
             .array_element = 0,
 
             .image = context->shadow_map,
-            .sampler = context->shadow_sampler,
+#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
+            .sampler = context->shadow_sampler, // WebGPU reads the depth map with textureLoad
+#endif
         },
     };
     ghi::update_descriptor_tables(context->device, global_updates);
@@ -101,6 +147,22 @@ namespace iavis
       Vec<ghi::DescriptorUpdate> updates;
       for (const auto index : scene->dirty_textures)
       {
+#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
+        // No bindless array on WebGPU: each texture gets its own bind group.
+        if (scene->texture_tables.size() <= index)
+          scene->texture_tables.resize(static_cast<usize>(index) + 1u, nullptr);
+        if (!scene->texture_tables[index])
+        {
+          ghi::DescriptorTable *outs[] = {&scene->texture_tables[index]};
+          if (ghi::create_descriptor_tables(scene->context->device, false, scene->context->texture_layout, outs)
+                  .is_err())
+            continue;
+        }
+        updates.push_back({.table = scene->texture_tables[index], .binding = 0, .array_element = 0,
+                           .image = scene->textures[index]});
+        updates.push_back({.table = scene->texture_tables[index], .binding = 1, .array_element = 0,
+                           .sampler = ghi::utils::get_default_sampler()});
+#else
         updates.push_back({
             .table = scene->global_descriptor_table,
             .binding = 0,
@@ -109,6 +171,7 @@ namespace iavis
             .image = scene->textures[index],
             .sampler = ghi::utils::get_default_sampler(),
         });
+#endif
       }
 
       ghi::update_descriptor_tables(scene->context->device, Span<const ghi::DescriptorUpdate>(updates));
@@ -161,8 +224,13 @@ namespace iavis
 
       if (!scene->sorted_entities.empty())
       {
+        // Group by geometry, then by diffuse texture, so each run is one instanced draw.
         std::sort(scene->sorted_entities.begin(), scene->sorted_entities.end(), [&](usize a, usize b) {
-          return scene->entities[a].geometry_data < scene->entities[b].geometry_data;
+          const EntityData &ea = scene->entities[a];
+          const EntityData &eb = scene->entities[b];
+          if (ea.geometry_data != eb.geometry_data)
+            return ea.geometry_data < eb.geometry_data;
+          return entity_texture(*scene, ea) < entity_texture(*scene, eb);
         });
       }
 
@@ -234,48 +302,17 @@ namespace iavis
       ghi::cmd_set_scissor(cmd, 0, 0, 2048, 2048);
 
       ghi::cmd_begin_pipeline(cmd, scene->context->shadow_pass_pipeline);
+#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
+      // Per-frame data only (group 0): the shadow map being written must not be bound here.
+      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, scene->context->shadow_pass_pipeline,
+                                                 scene->context->per_frame_descriptor_table);
+#else
       ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->shadow_pass_pipeline, scene->global_descriptor_table,
                                      Span<const u32>{});
       ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->shadow_pass_pipeline,
                                                  scene->context->per_frame_descriptor_table);
-
-      if (total_instances > 0)
-      {
-        u32 current_instance_count = 0;
-        u32 first_instance = 0;
-        const GeometryData *current_geometry = scene->entities[scene->sorted_entities[0]].geometry_data;
-
-        for (usize i = 0; i < total_instances; ++i)
-        {
-          const auto &entity = scene->entities[scene->sorted_entities[i]];
-          if (entity.geometry_data != current_geometry)
-          {
-            {
-              const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
-              const u64 vertex_offsets[] = {0};
-              ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
-            }
-            ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
-            ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
-
-            first_instance += current_instance_count;
-            current_instance_count = 0;
-            current_geometry = entity.geometry_data;
-          }
-          current_instance_count++;
-        }
-
-        if (current_instance_count > 0)
-        {
-          {
-            const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
-            const u64 vertex_offsets[] = {0};
-            ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
-          }
-          ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
-          ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
-        }
-      }
+#endif
+      draw_batches(cmd, *scene, total_instances, scene->context->shadow_pass_pipeline, -1);
 
       ghi::cmd_end_pipeline(cmd, scene->context->shadow_pass_pipeline);
       ghi::cmd_end_rendering(cmd);
@@ -338,41 +375,11 @@ namespace iavis
     ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->main_pass_pipeline,
                                                scene->context->per_frame_descriptor_table);
 
-    if (total_instances > 0)
-    {
-      u32 current_instance_count = 0;
-      u32 first_instance = 0;
-      const GeometryData *current_geometry = scene->entities[scene->sorted_entities[0]].geometry_data;
-
-      for (usize i = 0; i < total_instances; ++i)
-      {
-        const auto &entity = scene->entities[scene->sorted_entities[i]];
-        if (entity.geometry_data != current_geometry)
-        {
-          {
-            const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
-            const u64 vertex_offsets[] = {0};
-            ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
-          }
-          ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
-          ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
-
-          first_instance += current_instance_count;
-          current_instance_count = 0;
-          current_geometry = entity.geometry_data;
-        }
-        current_instance_count++;
-      }
-
-      if (current_instance_count > 0)
-      {
-        const ghi::Buffer vertex_buffers[] = {current_geometry->vertex_buffer};
-        const u64 vertex_offsets[] = {0};
-        ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
-        ghi::cmd_bind_index_buffer(cmd, current_geometry->index_buffer, 0, true);
-        ghi::cmd_draw_indexed(cmd, current_geometry->index_count, current_instance_count, 0, 0, first_instance);
-      }
-    }
+#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
+    draw_batches(cmd, *scene, total_instances, scene->context->main_pass_pipeline, 2);
+#else
+    draw_batches(cmd, *scene, total_instances, scene->context->main_pass_pipeline, -1);
+#endif
 
     ghi::cmd_end_pipeline(cmd, scene->context->main_pass_pipeline);
 

@@ -123,6 +123,7 @@ export namespace iavis
     ghi::Buffer instance_ssbo;
     ghi::BindingLayout global_ubo_layout;
     ghi::BindingLayout per_frame_ubo_layout;
+    ghi::BindingLayout texture_layout{nullptr}; // WebGPU only: one texture + sampler per bind group
     ghi::DescriptorTable per_frame_descriptor_table;
 
     ghi::Pipeline main_pass_pipeline;
@@ -149,6 +150,7 @@ export namespace iavis
     Texture blank_texture{};
 
     Vec<ghi::Image> textures;
+    Vec<ghi::DescriptorTable> texture_tables; // WebGPU only: parallel to `textures`
     Vec<MaterialData> materials;
     Vec<GeometryData> geometries;
     Vec<EntityData> entities;
@@ -221,6 +223,11 @@ export namespace iavis
 
     const ghi::BindingLayout layouts[] = {context->global_ubo_layout, context->per_frame_ubo_layout};
     ghi::destroy_binding_layouts(context->device, layouts);
+    if (context->texture_layout)
+    {
+      const ghi::BindingLayout texture_layouts[] = {context->texture_layout};
+      ghi::destroy_binding_layouts(context->device, texture_layouts);
+    }
 
     const ghi::Buffer buffers[] = {context->per_frame_ubo, context->instance_ssbo};
     ghi::destroy_buffers(context->device, buffers);

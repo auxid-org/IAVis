@@ -9,6 +9,8 @@
 
 module;
 
+#include <functional>
+
 #include <glm/glm.hpp>
 
 export module iavis;
@@ -32,6 +34,17 @@ export namespace iavis
    * @return The new context on success, or an error result on failure.
    */
   auto create_context(const ContextCreateInfo &create_info) -> Result<Context>;
+
+  /**
+   * @brief Creates a rendering context, finishing once the GPU device is ready.
+   *
+   * Required on WebGPU in the browser, where the adapter and device arrive asynchronously; on
+   * Vulkan it completes before returning. @p on_complete runs exactly once.
+   * @param create_info Configuration for the context (copied; pointers in it must stay valid).
+   * @param on_complete Receives the new context or the error.
+   */
+  auto create_context_async(const ContextCreateInfo &create_info, std::function<void(Result<Context>)> on_complete)
+      -> void;
 
   /**
    * @brief Creates a scene owned by the given context.
