@@ -39,7 +39,7 @@ export namespace iavis
     f32 w;
     f32 h;
     u32 header_rgba;
-    u32 flags;        // bit 0: recessed value slot, bit 1: error border, bit 4 (16u): deleted/hidden
+    u32 flags;        // bit 0: recessed value slot, bit 1: error border, bit 2: selected, bit 4 (16u): deleted/hidden
     u32 marker_start; // first index into Marker2D array
     u32 marker_count; // number of markers owned by this card
   };
@@ -47,6 +47,9 @@ export namespace iavis
 
   inline constexpr u32 CARD_FLAG_RECESSED_SLOT = 1u << 0u;
   inline constexpr u32 CARD_FLAG_ERROR = 1u << 1u;
+  // Draws the selection outline, same as Canvas2DFrameParams::selected_card. Lets any number of
+  // cards show as selected; only selected_card / dragging_card are also raised to the top.
+  inline constexpr u32 CARD_FLAG_SELECTED = 1u << 2u;
   inline constexpr u32 CARD_FLAG_HIDDEN = 1u << 4u;
 
   // 16-byte GPU-aligned SDF marker primitive (circular dot or directional chevron).
@@ -75,10 +78,13 @@ export namespace iavis
     u32 rgba;
     u32 src_card;
     u32 dst_card;
-    u32 flags; // bit 1 (2u): deleted/hidden
+    u32 flags; // bit 0: highlighted, bit 1 (2u): deleted/hidden
   };
   static_assert(sizeof(Bezier2D) == 32);
 
+  // Draws the bezier gold and above other connectors, like one attached to selected_card.
+  // Set it on the connectors of every CARD_FLAG_SELECTED card for a multi-selection.
+  inline constexpr u32 BEZIER_FLAG_HIGHLIGHT = 1u << 0u;
   inline constexpr u32 BEZIER_FLAG_HIDDEN = 1u << 1u;
 
   // Shape types supported by generic layered SDF Primitive2D.

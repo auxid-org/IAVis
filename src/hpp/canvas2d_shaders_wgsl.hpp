@@ -545,8 +545,8 @@ fn vs_bezier(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
   let normal = vec2<f32>(-dir.y, dir.x);
 
   let is_edge_selected = (cam.selected_bezier != 0xFFFFFFFFu) && (edge_idx == cam.selected_bezier);
-  let is_connected_selected = (cam.selected_card != 0xFFFFFFFFu) &&
-    (e.src_card == cam.selected_card || e.dst_card == cam.selected_card);
+  let is_connected_selected = ((e.flags & 1u) != 0u) || ((cam.selected_card != 0xFFFFFFFFu) &&
+    (e.src_card == cam.selected_card || e.dst_card == cam.selected_card));
   let is_connected_hovered = (cam.hovered_card != 0xFFFFFFFFu) &&
     (e.src_card == cam.hovered_card || e.dst_card == cam.hovered_card);
   let is_priority = is_edge_selected || is_connected_selected || is_connected_hovered;
@@ -861,7 +861,7 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
   let local_p = vec2<f32>(mix(-pad, n.w + pad, uv.x), mix(-pad, n.h + pad, uv.y));
 
   var st = 0u;
-  if (card_idx == cam.selected_card) { st = st | 1u; }
+  if (card_idx == cam.selected_card || (n.flags & 4u) != 0u) { st = st | 1u; }
   if (card_idx == cam.hovered_card) { st = st | 2u; }
   if ((n.flags & 1u) != 0u) { st = st | 4u; }
   if ((n.flags & 2u) != 0u) { st = st | 8u; }

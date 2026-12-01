@@ -387,7 +387,8 @@ void main() {
   vec2 dir = tan_w / max(length(tan_w), 1e-4);
   vec2 normal = vec2(-dir.y, dir.x);
   bool esel = (cam.selected_bezier != 0xFFFFFFFFu) && (eidx == cam.selected_bezier);
-  bool csel = (cam.selected_card != 0xFFFFFFFFu) && (e.src_card == cam.selected_card || e.dst_card == cam.selected_card);
+  bool csel = ((e.flags & 1u) != 0u) ||
+              ((cam.selected_card != 0xFFFFFFFFu) && (e.src_card == cam.selected_card || e.dst_card == cam.selected_card));
   bool chov = (cam.hovered_card != 0xFFFFFFFFu) && (e.src_card == cam.hovered_card || e.dst_card == cam.hovered_card);
   bool prio = esel || csel || chov;
   float base_h = (cam.lod_level == 0u) ? max(1.15, 1.40 * min(cam.zoom, 1.6)) : 0.90;
@@ -447,7 +448,7 @@ void main() {
   float pad = 1.5 / cam.zoom;
   vec2 lp = vec2(mix(-pad, n.w + pad, uv.x), mix(-pad, n.h + pad, uv.y));
   uint st = 0u;
-  if (cidx == cam.selected_card) st |= 1u;
+  if (cidx == cam.selected_card || (n.flags & 4u) != 0u) st |= 1u;
   if (cidx == cam.hovered_card) st |= 2u;
   if ((n.flags & 1u) != 0u) st |= 4u;
   if ((n.flags & 2u) != 0u) st |= 8u;
