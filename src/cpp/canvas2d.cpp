@@ -12,6 +12,7 @@ module;
 #include <auxid/macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -62,7 +63,7 @@ namespace iavis
       u32 dragging_card;
       u32 prim_count;
       u32 max_vis_prims;
-      u32 pad0;
+      u32 output_is_srgb;
       u32 pad1;
     };
     static_assert(sizeof(CameraUniformsGpu) == 112);
@@ -85,6 +86,28 @@ namespace iavis
     {
       const u32 extra = std::min<u32>(std::max<u32>(min_slots, count / 8u), 8192u);
       return std::max<u32>(min_slots, count + extra);
+    }
+
+    // Sorts and de-duplicates the dirty index lists, then returns the staging bytes the patches need.
+    auto dedup_and_measure_patches(DirtyPatches2D &dirty) -> u64
+    {
+      auto dedup = [](au::Vec<u32> &v) {
+        if (v.size() > 1)
+        {
+          std::sort(v.begin(), v.end());
+          auto last = std::unique(v.begin(), v.end());
+          v.resize(static_cast<usize>(last - v.begin()));
+        }
+      };
+      dedup(dirty.cards);
+      dedup(dirty.markers);
+      dedup(dirty.beziers);
+      dedup(dirty.primitives);
+
+      return static_cast<u64>(dirty.cards.size()) * sizeof(Card2D) +
+             static_cast<u64>(dirty.markers.size()) * sizeof(Marker2D) +
+             static_cast<u64>(dirty.beziers.size()) * sizeof(Bezier2D) +
+             static_cast<u64>(dirty.primitives.size()) * sizeof(Primitive2D);
     }
 
     auto concat_sources(const char *a, const char *b, const char *c = nullptr) -> String
@@ -311,6 +334,8 @@ namespace iavis
     m_beziers_cap = 0;
     m_prims_cap = 0;
 
+    const u64 frame_count = std::max(1u, ghi::get_swapchain_image_count(device));
+
     // 1. Create uniform, overlay, staging, indirect, visibility, and dummy scene buffers
     const ghi::BufferDesc buffer_descs[] = {
         {
@@ -326,7 +351,9 @@ namespace iavis
             .debug_name = "iavis_c2d_overlay_wire",
         },
         {
-            .size_bytes = PATCH_STAGING_BYTES,
+            // One PATCH_STAGING_BYTES slice per frame in flight, so the CPU never overwrites a slice
+            // that a submitted frame is still copying from.
+            .size_bytes = PATCH_STAGING_BYTES * frame_count,
             .usage = ghi::EBufferUsage::TransferSrc,
             .cpu_visible = true,
             .debug_name = "iavis_c2d_patch_staging",
@@ -363,19 +390,19 @@ namespace iavis
         },
         {
             .size_bytes = static_cast<u64>(MAX_CLUSTERS) * sizeof(Cluster2D),
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
+            .usage = ghi::EBufferUsage::FrameBoundStorage,
             .cpu_visible = true,
             .debug_name = "iavis_c2d_clusters",
         },
         {
             .size_bytes = static_cast<u64>(m_glyph_capacity) * sizeof(GlyphQuad),
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
+            .usage = ghi::EBufferUsage::FrameBoundStorage,
             .cpu_visible = true,
             .debug_name = "iavis_c2d_glyphs",
         },
         {
             .size_bytes = static_cast<u64>(m_overlay_prim_capacity) * sizeof(Primitive2D),
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
+            .usage = ghi::EBufferUsage::FrameBoundStorage,
             .cpu_visible = true,
             .debug_name = "iavis_c2d_overlay_prims",
         },
@@ -655,6 +682,8 @@ namespace iavis
   {
     if (target)
     {
+      // Submitted frames may still read the old buffer and its descriptor sets.
+      ghi::wait_idle(m_device);
       ghi::destroy_buffers(m_device, ghi::span_from({target}));
       target = nullptr;
     }
@@ -705,13 +734,15 @@ namespace iavis
 
     if (m_glyphs_buf)
     {
+      // Submitted frames may still read the old buffer and its descriptor sets.
+      ghi::wait_idle(m_device);
       ghi::destroy_buffers(m_device, ghi::span_from({m_glyphs_buf}));
       m_glyphs_buf = nullptr;
     }
 
     const ghi::BufferDesc desc{
         .size_bytes = static_cast<u64>(new_cap) * sizeof(GlyphQuad),
-        .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
+        .usage = ghi::EBufferUsage::FrameBoundStorage,
         .cpu_visible = true,
         .debug_name = "iavis_c2d_glyphs",
     };
@@ -739,13 +770,15 @@ namespace iavis
 
     if (m_overlay_prims_buf)
     {
+      // Submitted frames may still read the old buffer and its descriptor sets.
+      ghi::wait_idle(m_device);
       ghi::destroy_buffers(m_device, ghi::span_from({m_overlay_prims_buf}));
       m_overlay_prims_buf = nullptr;
     }
 
     const ghi::BufferDesc desc{
         .size_bytes = static_cast<u64>(new_cap) * sizeof(Primitive2D),
-        .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
+        .usage = ghi::EBufferUsage::FrameBoundStorage,
         .cpu_visible = true,
         .debug_name = "iavis_c2d_overlay_prims",
     };
@@ -795,29 +828,13 @@ namespace iavis
   }
 
   auto Canvas2D::prepare_dirty_patches(const Canvas2DSceneData &scene, DirtyPatches2D &dirty,
-                                       au::Vec<PendingCopy> &out_copies) -> bool
+                                       u64 staging_slot_offset, au::Vec<PendingCopy> &out_copies) -> bool
   {
     out_copies.clear();
     if (!dirty.has_any())
       return true;
 
-    auto dedup = [](au::Vec<u32> &v) {
-      if (v.size() > 1)
-      {
-        std::sort(v.begin(), v.end());
-        auto last = std::unique(v.begin(), v.end());
-        v.resize(static_cast<usize>(last - v.begin()));
-      }
-    };
-    dedup(dirty.cards);
-    dedup(dirty.markers);
-    dedup(dirty.beziers);
-    dedup(dirty.primitives);
-
-    const u64 needed_bytes = static_cast<u64>(dirty.cards.size()) * sizeof(Card2D) +
-                             static_cast<u64>(dirty.markers.size()) * sizeof(Marker2D) +
-                             static_cast<u64>(dirty.beziers.size()) * sizeof(Bezier2D) +
-                             static_cast<u64>(dirty.primitives.size()) * sizeof(Primitive2D);
+    const u64 needed_bytes = dedup_and_measure_patches(dirty);
     if (needed_bytes == 0)
     {
       dirty.clear();
@@ -826,10 +843,12 @@ namespace iavis
     if (needed_bytes > PATCH_STAGING_BYTES)
       return false;
 
-    auto *base = static_cast<u8 *>(ghi::map_buffer(m_device, m_patch_staging_buf));
-    if (!base)
+    auto *mapped = static_cast<u8 *>(ghi::map_buffer(m_device, m_patch_staging_buf));
+    if (!mapped)
       return false;
 
+    // Write only this frame's slice; earlier frames may still be copying from theirs.
+    u8 *const base = mapped + staging_slot_offset;
     u64 cursor = 0;
 
     for (usize i = 0; i < dirty.cards.size(); ++i)
@@ -840,7 +859,7 @@ namespace iavis
       std::memcpy(base + cursor, &scene.cards[idx], sizeof(Card2D));
       out_copies.push_back(PendingCopy{
           .dst = m_cards_buf,
-          .src_offset = cursor,
+          .src_offset = staging_slot_offset + cursor,
           .dst_offset = static_cast<u64>(idx) * sizeof(Card2D),
           .size = sizeof(Card2D),
       });
@@ -855,7 +874,7 @@ namespace iavis
       std::memcpy(base + cursor, &scene.markers[idx], sizeof(Marker2D));
       out_copies.push_back(PendingCopy{
           .dst = m_markers_buf,
-          .src_offset = cursor,
+          .src_offset = staging_slot_offset + cursor,
           .dst_offset = static_cast<u64>(idx) * sizeof(Marker2D),
           .size = sizeof(Marker2D),
       });
@@ -870,7 +889,7 @@ namespace iavis
       std::memcpy(base + cursor, &scene.beziers[idx], sizeof(Bezier2D));
       out_copies.push_back(PendingCopy{
           .dst = m_beziers_buf,
-          .src_offset = cursor,
+          .src_offset = staging_slot_offset + cursor,
           .dst_offset = static_cast<u64>(idx) * sizeof(Bezier2D),
           .size = sizeof(Bezier2D),
       });
@@ -885,7 +904,7 @@ namespace iavis
       std::memcpy(base + cursor, &scene.primitives[idx], sizeof(Primitive2D));
       out_copies.push_back(PendingCopy{
           .dst = m_prims_buf,
-          .src_offset = cursor,
+          .src_offset = staging_slot_offset + cursor,
           .dst_offset = static_cast<u64>(idx) * sizeof(Primitive2D),
           .size = sizeof(Primitive2D),
       });
@@ -916,10 +935,13 @@ namespace iavis
 
     m_pending_copies.clear();
 
+    // Everything that can destroy or recreate GPU buffers (full scene sync, capacity growth) runs
+    // before begin_frame. Those paths wait for the GPU to go idle first.
     const bool needs_full_sync = (m_uploaded_generation != scene.generation) || (scene.cards.size() > m_cards_cap) ||
                                  (scene.markers.size() > m_markers_cap) || (scene.beziers.size() > m_beziers_cap) ||
                                  (scene.primitives.size() > m_prims_cap);
 
+    bool apply_patches = false;
     if (needs_full_sync)
     {
       if (auto res = sync_scene(scene); !res)
@@ -931,7 +953,7 @@ namespace iavis
     }
     else if (dirty.has_any())
     {
-      if (!prepare_dirty_patches(scene, dirty, m_pending_copies))
+      if (dedup_and_measure_patches(dirty) > PATCH_STAGING_BYTES)
       {
         if (auto res = sync_scene(scene); !res)
         {
@@ -939,12 +961,53 @@ namespace iavis
           return 0;
         }
         dirty.clear();
+      }
+      else
+      {
+        apply_patches = true;
+      }
+    }
+
+    const LodLevel lod = params.lod;
+    const u32 cluster_cnt = static_cast<u32>(std::min<usize>(params.clusters.size(), MAX_CLUSTERS));
+    const u32 glyph_cnt = static_cast<u32>(std::min<usize>(params.glyphs.size(), MAX_VISIBLE_GLYPHS));
+    const u32 overlay_prim_cnt = static_cast<u32>(std::min<usize>(params.overlay_primitives.size(), MAX_OVERLAY_PRIMS));
+
+    if (lod == LodLevel::Lod0_Full && glyph_cnt > 0)
+    {
+      if (auto res = ensure_glyph_buffer_capacity(glyph_cnt); !res)
+      {
+        m_last_error = res.error().describe();
+        return 0;
+      }
+    }
+    if (overlay_prim_cnt > 0)
+    {
+      if (auto res = ensure_overlay_prim_capacity(overlay_prim_cnt); !res)
+      {
+        m_last_error = res.error().describe();
+        return 0;
+      }
+    }
+
+    const ghi::CommandBuffer cmd = ghi::begin_frame(m_device);
+    if (!cmd)
+      return 0; // dirty patches are left untouched and applied on the next frame
+
+    // From here on, write only per-frame data. On Vulkan, begin_frame is what picks this frame's
+    // slot (and waits until the GPU is done with it), so these writes cannot touch data that a
+    // submitted frame is still reading.
+    if (apply_patches)
+    {
+      const u64 slot_offset = static_cast<u64>(ghi::get_active_frame_index(m_device)) * PATCH_STAGING_BYTES;
+      if (!prepare_dirty_patches(scene, dirty, slot_offset, m_pending_copies))
+      {
         m_pending_copies.clear();
+        m_last_error = "Canvas2D: failed to map the patch staging buffer";
       }
     }
 
     const Camera2D &cam = params.camera;
-    const LodLevel lod = params.lod;
     const Aabb2D frustum = cam.visible_bounds(24.0f);
 
     CameraUniformsGpu u{};
@@ -974,6 +1037,10 @@ namespace iavis
     u.dragging_card = params.dragging_card;
     u.prim_count = static_cast<u32>(scene.primitives.size());
     u.max_vis_prims = MAX_GPU_VIS_PRIMS;
+    {
+      const ghi::EFormat fmt = ghi::get_swapchain_format(m_device);
+      u.output_is_srgb = (fmt == ghi::EFormat::R8G8B8A8Srgb || fmt == ghi::EFormat::B8G8R8A8Srgb) ? 1u : 0u;
+    }
 
     if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_camera_buf))
     {
@@ -998,50 +1065,32 @@ namespace iavis
       ghi::unmap_buffer(m_device, m_overlay_wire_buf);
     }
 
-    const u32 cluster_cnt = static_cast<u32>(std::min<usize>(params.clusters.size(), MAX_CLUSTERS));
     if (lod == LodLevel::Lod2_Cluster && cluster_cnt > 0)
     {
-      if (void *ptr = ghi::map_buffer(m_device, m_clusters_buf))
+      if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_clusters_buf))
       {
         std::memcpy(ptr, params.clusters.data(), static_cast<usize>(cluster_cnt) * sizeof(Cluster2D));
         ghi::unmap_buffer(m_device, m_clusters_buf);
       }
     }
 
-    const u32 glyph_cnt = static_cast<u32>(std::min<usize>(params.glyphs.size(), MAX_VISIBLE_GLYPHS));
     if (lod == LodLevel::Lod0_Full && glyph_cnt > 0)
     {
-      if (auto res = ensure_glyph_buffer_capacity(glyph_cnt); !res)
-      {
-        m_last_error = res.error().describe();
-        return 0;
-      }
-      if (void *ptr = ghi::map_buffer(m_device, m_glyphs_buf))
+      if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_glyphs_buf))
       {
         std::memcpy(ptr, params.glyphs.data(), static_cast<usize>(glyph_cnt) * sizeof(GlyphQuad));
         ghi::unmap_buffer(m_device, m_glyphs_buf);
       }
     }
 
-    const u32 overlay_prim_cnt = static_cast<u32>(std::min<usize>(params.overlay_primitives.size(), MAX_OVERLAY_PRIMS));
     if (overlay_prim_cnt > 0)
     {
-      if (auto res = ensure_overlay_prim_capacity(overlay_prim_cnt); !res)
+      if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_overlay_prims_buf))
       {
-        m_last_error = res.error().describe();
-        return 0;
-      }
-      if (void *ptr = ghi::map_buffer(m_device, m_overlay_prims_buf))
-      {
-        std::memcpy(ptr, params.overlay_primitives.data(),
-                              static_cast<usize>(overlay_prim_cnt) * sizeof(Primitive2D));
+        std::memcpy(ptr, params.overlay_primitives.data(), static_cast<usize>(overlay_prim_cnt) * sizeof(Primitive2D));
         ghi::unmap_buffer(m_device, m_overlay_prims_buf);
       }
     }
-
-    const ghi::CommandBuffer cmd = ghi::begin_frame(m_device);
-    if (!cmd)
-      return 0;
 
     // -------------------------------------------------------------------------
     // Step 0: Apply O(dirty) Partial GPU Buffer Patches (BEFORE compute cull!)
@@ -1145,10 +1194,21 @@ namespace iavis
     u32 sw_h = m_fb_h;
     ghi::get_swapchain_extent(m_device, sw_w, sw_h);
 
+    // clear_color is sRGB-encoded like the rest of the palette; an sRGB target wants linear values.
+    f32 clear_rgb[3] = {params.clear_color[0], params.clear_color[1], params.clear_color[2]};
+    if (u.output_is_srgb != 0u)
+    {
+      for (f32 &c : clear_rgb)
+      {
+        c = std::clamp(c, 0.0f, 1.0f);
+        c = (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
+      }
+    }
+
     const ghi::ColorAttachment color_att{
         .texture = nullptr,
         .resolve_target = nullptr,
-        .clear_color = {params.clear_color[0], params.clear_color[1], params.clear_color[2], params.clear_color[3]},
+        .clear_color = {clear_rgb[0], clear_rgb[1], clear_rgb[2], params.clear_color[3]},
         .load_op_clear = true,
         .store_op_store = true,
     };
@@ -1262,6 +1322,9 @@ namespace iavis
   {
     if (!m_device)
       return;
+
+    // Nothing below may be destroyed while a submitted frame can still use it.
+    ghi::wait_idle(m_device);
 
     ghi::destroy_pipeline(m_device, m_reset_indirect_pipe);
     ghi::destroy_pipeline(m_device, m_cull_cards_pipe);

@@ -40,7 +40,7 @@ struct CameraUniforms {
   dragging_card: u32,
   prim_count: u32,
   max_vis_prims: u32,
-  pad0: u32,
+  output_is_srgb: u32,
   pad1: u32,
 };
 
@@ -113,6 +113,21 @@ fn unpack_rgba(packed: u32) -> vec4<f32> {
     f32((packed >> 16u) & 0xFFu) / 255.0,
     f32((packed >> 24u) & 0xFFu) / 255.0
   );
+}
+
+// The palette is authored as sRGB-encoded colours. When the render target is an sRGB format the GPU
+// encodes on write, so decode first or everything comes out washed out.
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+  let lo = c / 12.92;
+  let hi = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+  return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+fn encode_output(c: vec4<f32>, output_is_srgb: u32) -> vec4<f32> {
+  if (output_is_srgb != 0u) {
+    return vec4<f32>(srgb_to_linear(clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0))), c.a);
+  }
+  return c;
 }
 
 fn world_to_ndc(wx: f32, wy: f32, cam: CameraUniforms) -> vec2<f32> {
@@ -363,6 +378,10 @@ fn grid_dot_layer(world_p: vec2<f32>, spacing: f32, zoom: f32, dot_px: f32) -> f
 
 @fragment
 fn fs_grid(in: GridOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_grid_body(in), cam.output_is_srgb);
+}
+
+fn fs_grid_body(in: GridOut) -> vec4<f32> {
   let wx = cam.origin_x + in.screen_px.x / cam.zoom;
   let wy = cam.origin_y + in.screen_px.y / cam.zoom;
   let wp = vec2<f32>(wx, wy);
@@ -441,6 +460,10 @@ fn vs_cluster(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32
 
 @fragment
 fn fs_cluster(in: ClusterOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_cluster_body(in), cam.output_is_srgb);
+}
+
+fn fs_cluster_body(in: ClusterOut) -> vec4<f32> {
   let p = (in.uv - 0.5) * in.size_px;
   let half_s = max(in.size_px * 0.5 - 0.5, vec2<f32>(0.5));
   let r = min(3.0, min(half_s.x, half_s.y));
@@ -563,6 +586,10 @@ fn vs_bezier(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
 
 @fragment
 fn fs_bezier(in: BezierOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_bezier_body(in), cam.output_is_srgb);
+}
+
+fn fs_bezier_body(in: BezierOut) -> vec4<f32> {
   let dist_px = abs(in.side);
   if (cam.lod_level == 0u) {
     let outer_w = in.half_width_px + 1.15;
@@ -651,6 +678,10 @@ fn vs_primitive(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u
 
 @fragment
 fn fs_primitive(in: PrimOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_primitive_body(in), cam.output_is_srgb);
+}
+
+fn fs_primitive_body(in: PrimOut) -> vec4<f32> {
   let kind = in.params & 0xFu;
   let radius = f32((in.params >> 4u) & 0xFFu);
   let border_px = f32((in.params >> 12u) & 0xFFu) * 0.25;
@@ -753,6 +784,10 @@ fn vs_overlay_primitive(@builtin(vertex_index) vid: u32, @builtin(instance_index
 
 @fragment
 fn fs_overlay_primitive(in: OPrimOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_overlay_primitive_body(in), cam.output_is_srgb);
+}
+
+fn fs_overlay_primitive_body(in: OPrimOut) -> vec4<f32> {
   let kind = in.params & 0xFu;
   let radius = f32((in.params >> 4u) & 0xFFu);
   let border_px = f32((in.params >> 12u) & 0xFFu) * 0.25;
@@ -843,6 +878,10 @@ fn vs_card(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
 
 @fragment
 fn fs_card(in: CardOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_card_body(in), cam.output_is_srgb);
+}
+
+fn fs_card_body(in: CardOut) -> vec4<f32> {
   let is_selected = (in.state & 1u) != 0u;
   let is_hovered = (in.state & 2u) != 0u;
   let has_slot = (in.state & 4u) != 0u;
@@ -976,6 +1015,10 @@ fn vs_marker(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32)
 
 @fragment
 fn fs_marker(in: MarkerOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_marker_body(in), cam.output_is_srgb);
+}
+
+fn fs_marker_body(in: MarkerOut) -> vec4<f32> {
   let is_right = (in.marker_flags & 1u) != 0u;
   let is_chevron = (in.marker_flags & 2u) != 0u;
   let is_connected = (in.marker_flags & 4u) != 0u;
@@ -1082,6 +1125,10 @@ fn vs_text(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -
 
 @fragment
 fn fs_text(in: TextOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_text_body(in), cam.output_is_srgb);
+}
+
+fn fs_text_body(in: TextOut) -> vec4<f32> {
   let sd = textureSample(atlas_tex, atlas_samp, in.uv).r - 0.5;
   let w = max(fwidth(sd), 0.025);
   let alpha = smoothstep(-w, w, sd) * in.color.a;
@@ -1176,6 +1223,10 @@ fn vs_overlay_wire(@builtin(vertex_index) vid: u32) -> WireOut {
 
 @fragment
 fn fs_overlay_wire(in: WireOut) -> @location(0) vec4<f32> {
+  return encode_output(fs_overlay_wire_body(in), cam.output_is_srgb);
+}
+
+fn fs_overlay_wire_body(in: WireOut) -> vec4<f32> {
   let dist_px = abs(in.side);
   let cov = 1.0 - smoothstep(in.half_width_px - 0.7, in.half_width_px + 0.7, dist_px);
   if (cov <= 0.01) { discard; }
