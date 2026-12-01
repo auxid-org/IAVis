@@ -33,6 +33,7 @@ namespace
       add_test("camera2d_transforms_and_lod", [this] { return test_camera(); });
       add_test("bezier_geometry_and_distance", [this] { return test_bezier(); });
       add_test("flat_bvh_build_query_refit_clusters", [this] { return test_flat_bvh(); });
+      add_test("flat_bvh_strided_items_match_columns", [this] { return test_flat_bvh_items(); });
     }
 
     auto test_colors() -> bool
@@ -164,6 +165,82 @@ namespace
       Aabb2D world_frustum{-6000.0f, -6000.0f, 20000.0f, 12000.0f};
       bvh.query_lod2_clusters(world_frustum, 0.01f, 8.0f, 256u, clusters);
       if (!check(!clusters.empty() && clusters.size() <= 256u, "lod2 cluster emission bounded"))
+        return false;
+      return true;
+    }
+
+    // Records shaped like Card2D: rect first, then color and flags.
+    struct Record
+    {
+      f32 x, y, w, h;
+      u32 rgba;
+      u32 flags;
+      u32 extra[2];
+    };
+
+    auto test_flat_bvh_items() -> bool
+    {
+      constexpr u32 N = 3000u;
+      constexpr u32 DELETED_MASK = 16u;
+      Vec<Record> recs(N);
+      Vec<f32> xs(N), ys(N), ws(N), hs(N);
+      Vec<u32> rgba(N), flags(N);
+      for (u32 i = 0; i < N; ++i)
+      {
+        recs[i] = Record{static_cast<f32>((i * 37u) % 1000u) * 3.0f, static_cast<f32>((i * 91u) % 700u) * 2.0f,
+                         120.0f, 60.0f, pack_rgba8(static_cast<u8>(i), 90, 200, 255),
+                         (i % 7u == 0u) ? DELETED_MASK : 0u, {0u, 0u}};
+        xs[i] = recs[i].x;
+        ys[i] = recs[i].y;
+        ws[i] = recs[i].w;
+        hs[i] = recs[i].h;
+        rgba[i] = recs[i].rgba;
+        flags[i] = recs[i].flags;
+      }
+
+      const RectItems2D items{
+          .base = reinterpret_cast<const u8 *>(recs.data()),
+          .stride = sizeof(Record),
+          .count = N,
+          .rect_offset = 0u,
+          .rgba_offset = 16u,
+          .flags_offset = 20u,
+      };
+
+      FlatBvh a;
+      FlatBvh b;
+      a.build_rects_filtered(Span<const f32>(xs), Span<const f32>(ys), Span<const f32>(ws), Span<const f32>(hs),
+                             Span<const u32>(rgba), Span<const u32>(flags), DELETED_MASK);
+      b.build_items(items, DELETED_MASK);
+      if (!check_eq(a.bvh_node_count(), b.bvh_node_count(), "same tree size"))
+        return false;
+      for (u32 i = 0; i < a.indices.size(); ++i)
+      {
+        if (a.indices[i] != b.indices[i])
+          return check(false, "same Morton order");
+      }
+
+      for (u32 probe = 0; probe < 400u; ++probe)
+      {
+        const f32 wx = static_cast<f32>((probe * 53u) % 3000u);
+        const f32 wy = static_cast<f32>((probe * 29u) % 1400u);
+        const u32 ha = a.hit_test_rect(wx, wy, Span<const f32>(xs), Span<const f32>(ys), Span<const f32>(ws),
+                                       Span<const f32>(hs), Span<const u32>(flags), DELETED_MASK);
+        if (ha != b.hit_test_items(wx, wy, items, DELETED_MASK))
+          return check(false, "same hit-test result");
+      }
+
+      recs[10].x = -9000.0f;
+      recs[10].y = -9000.0f;
+      if (!check(b.refit_item(10u, items, DELETED_MASK), "strided refit succeeded"))
+        return false;
+      if (!check_eq(b.hit_test_items(-8950.0f, -8970.0f, items, DELETED_MASK), 10u, "moved record hit"))
+        return false;
+
+      recs[10].flags = DELETED_MASK;
+      b.refit_item(10u, items, DELETED_MASK);
+      if (!check_eq(b.hit_test_items(-8950.0f, -8970.0f, items, DELETED_MASK), INVALID_INDEX,
+                    "deleted record skipped after refit"))
         return false;
       return true;
     }

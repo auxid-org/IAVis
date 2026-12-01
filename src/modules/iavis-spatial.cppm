@@ -20,6 +20,7 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 export module iavis.spatial;
 
@@ -345,6 +346,47 @@ export namespace iavis
   };
   static_assert(sizeof(BvhNode) == 32);
 
+  // Read-only strided view of rectangles stored inside an array of records (for example Card2D),
+  // so a FlatBvh can index render records directly instead of separate x/y/w/h columns.
+  // Each record holds four consecutive f32 (x, y, w, h) at `rect_offset`, a u32 color at
+  // `rgba_offset` and a u32 flags word at `flags_offset`.
+  struct RectItems2D
+  {
+    const u8 *base = nullptr;
+    usize stride = 0;
+    u32 count = 0;
+    u32 rect_offset = 0;
+    u32 rgba_offset = 0;
+    u32 flags_offset = 0;
+
+    [[nodiscard]] auto rect(u32 i) const noexcept -> Aabb2D
+    {
+      f32 v[4];
+      // SAFETY: callers pass i < count; the view covers count * stride bytes of records.
+      AU_UNSAFE std::memcpy(v, base + static_cast<usize>(i) * stride + rect_offset, sizeof(v));
+      return Aabb2D{v[0], v[1], v[0] + v[2], v[1] + v[3]};
+    }
+
+    [[nodiscard]] auto rgba(u32 i) const noexcept -> u32
+    {
+      return read_u32(i, rgba_offset);
+    }
+
+    [[nodiscard]] auto flags(u32 i) const noexcept -> u32
+    {
+      return read_u32(i, flags_offset);
+    }
+
+private:
+    [[nodiscard]] auto read_u32(u32 i, u32 offset) const noexcept -> u32
+    {
+      u32 v = 0;
+      // SAFETY: see rect().
+      AU_UNSAFE std::memcpy(&v, base + static_cast<usize>(i) * stride + offset, sizeof(v));
+      return v;
+    }
+  };
+
   // Flat Morton-ordered LBVH2 with 16-item leaves:
   //   - O(N) build via 4-pass 8-bit LSD radix sort on 32-bit Z-order Morton codes
   //   - O(log N + K) frustum queries and O(log N) mouse point hit-testing
@@ -373,6 +415,11 @@ public:
 
     auto refit_rect_item(u32 item_idx, au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
                          au::Span<const f32> h, au::Span<const u32> flags, u32 deleted_mask) -> bool;
+
+    // Same as build_rects_filtered / refit_rect_item / hit_test_rect, reading from a strided view.
+    auto build_items(const RectItems2D &items, u32 deleted_mask) -> void;
+    auto refit_item(u32 item_idx, const RectItems2D &items, u32 deleted_mask) -> bool;
+    [[nodiscard]] auto hit_test_items(f32 wx, f32 wy, const RectItems2D &items, u32 deleted_mask) const -> u32;
 
     [[nodiscard]] auto empty() const noexcept -> bool
     {
@@ -413,5 +460,14 @@ private:
 
     template<typename GetAabbFn, typename GetColorFn>
     auto build_from_sorted(u32 count, GetAabbFn &&get_aabb, GetColorFn &&get_color) -> void;
+
+    template<typename GetAabbFn, typename GetColorFn, typename IsLiveFn>
+    auto build_filtered(u32 total, GetAabbFn &&get_aabb, GetColorFn &&get_color, IsLiveFn &&is_live) -> void;
+
+    template<typename GetAabbFn, typename IsLiveFn>
+    auto refit_leaf_of(u32 item_idx, GetAabbFn &&get_aabb, IsLiveFn &&is_live) -> bool;
+
+    template<typename GetAabbFn, typename IsLiveFn>
+    [[nodiscard]] auto hit_test_impl(f32 wx, f32 wy, GetAabbFn &&get_aabb, IsLiveFn &&is_live) const -> u32;
   };
 } // namespace iavis
