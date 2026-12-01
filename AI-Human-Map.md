@@ -10,7 +10,7 @@ This file records which parts of IAVis were written by people and which by AI, a
 | --- | --- | --- | --- | --- |
 | Whole repository, 15,152 lines | **18.8%** | 22.1% | 59.1% | **81.2%** |
 | Library only, 11,719 lines | **15.6%** | 13.5% | 70.9% | **84.4%** |
-| AI commits | | 24 | 8 | 32 |
+| AI commits | | 25 | 8 | 33 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
@@ -128,6 +128,7 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `3ef36a8` | 2026-12-01 | Claude Opus 5.5 | Claude | [DEPS]: Pin IAGHI To The depth_texture Merge (auxid-org/IAGHI#5) |
 | `d233ddc` | 2026-12-01 | Claude Opus 5.5 | Claude | [DEPS]: Pin IAGHI To The depth_texture Branch (auxid-org/IAGHI#5) |
 | `7e76b38` | 2026-12-01 | Claude Opus 5.5 | Claude | [DOCS]: Document The WebGPU 3D Renderer And Cube Sample |
 | `8cd956e` | 2026-12-01 | Claude Opus 5.5 | Claude | [SRC]: Port The 3D Renderer To WebGPU |
