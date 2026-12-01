@@ -41,6 +41,7 @@
   <div id="hud">Starting WebGPU…</div>
   <script type="module">
     import createCanvas2DSample from "./iavis-webgpu-canvas2d.mjs";
+    import { attachCanvasInput, defineStruct, loadWasmModule, startFrameLoop, watchCanvasSize } from "./iavis-canvas.js";
 
     const canvas = document.getElementById("canvas");
     const hud = document.getElementById("hud");
@@ -49,56 +50,42 @@
       throw new Error("WebGPU unavailable");
     }
 
-    const mod = await createCanvas2DSample({ canvas });
+    const mod = await loadWasmModule("canvas2d-sample", createCanvas2DSample, { canvas });
+    globalThis.c2d = mod; // handy from the devtools console
 
-    function syncSize() {
-      const dpr = window.devicePixelRatio || 1;
-      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
-      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      mod._c2d_resize(w, h, dpr);
-    }
-    window.addEventListener("resize", syncSize);
-    syncSize();
-
-    const local = (e) => {
-      const r = canvas.getBoundingClientRect();
-      return [e.clientX - r.left, e.clientY - r.top];
-    };
-    canvas.addEventListener("pointerdown", (e) => {
-      canvas.setPointerCapture(e.pointerId);
-      const [x, y] = local(e);
-      mod._c2d_pointer_down(x, y, e.shiftKey ? 1 : 0);
+    watchCanvasSize(canvas, (fbW, fbH, _cssW, _cssH, dpr) => mod._c2d_resize(fbW, fbH, dpr));
+    attachCanvasInput(canvas, {
+      down: (x, y, _button, mods) => mod._c2d_pointer_down(x, y, mods.shift ? 1 : 0),
+      move: (x, y) => mod._c2d_pointer_move(x, y),
+      up: () => mod._c2d_pointer_up(),
+      wheel: (x, y, factor) => mod._c2d_wheel(x, y, factor),
+      dblclick: (x, y) => mod._c2d_add_card(x, y),
     });
-    canvas.addEventListener("pointermove", (e) => {
-      const [x, y] = local(e);
-      mod._c2d_pointer_move(x, y);
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Delete" || e.key === "Backspace") mod._c2d_delete_selected();
     });
-    const up = () => mod._c2d_pointer_up();
-    canvas.addEventListener("pointerup", up);
-    canvas.addEventListener("pointercancel", up);
-    canvas.addEventListener("wheel", (e) => {
-      e.preventDefault();
-      const [x, y] = local(e);
-      mod._c2d_wheel(x, y, Math.exp(-e.deltaY * 0.0015));
-    }, { passive: false });
 
-    const statsPtr = mod._malloc(7 * 4);
+    // Mirrors the u32 out[10] written by c2d_stats().
+    const Stats = defineStruct({
+      status: "u32", lod: "u32", zoomMilli: "u32", visible: "u32", glyphs: "u32",
+      clusters: "u32", selected: "u32", cards: "u32", pending: "u32", textHits: "u32",
+    });
+    const statsPtr = mod._malloc(Stats.size);
     const lodNames = ["LOD 0 (full)", "LOD 1 (GPU-culled)", "LOD 2 (BVH clusters)"];
     const states = ["failed", "starting", "ready"];
-    function updateHud() {
-      mod._c2d_stats(statsPtr);
-      const s = mod.HEAPU32.subarray(statsPtr >>> 2, (statsPtr >>> 2) + 7);
-      hud.textContent =
-        `WebGPU: ${states[s[0]]}   ${lodNames[s[1]]}   zoom ${(s[2] / 1000).toFixed(2)}\n` +
-        `3,000 cards · visible ${s[3]} · glyphs ${s[4]} · clusters ${s[5]} · selected ${s[6]}\n` +
-        `Drag a card to move it (Shift+click to multi-select) · drag empty space to pan · wheel to zoom`;
-      requestAnimationFrame(updateHud);
-    }
-    requestAnimationFrame(updateHud);
+
+    // The engine renders from emscripten_set_main_loop; this loop only refreshes the HUD.
+    startFrameLoop(() => {}, {
+      onStats: ({ fps }) => {
+        mod._c2d_stats(statsPtr);
+        const s = Stats.read(mod, statsPtr);
+        hud.textContent =
+          `WebGPU: ${states[s.status]}   ${lodNames[s.lod]}   zoom ${(s.zoomMilli / 1000).toFixed(2)}   ${fps.toFixed(0)} fps\n` +
+          `${s.cards.toLocaleString()} cards · visible ${s.visible} · glyphs ${s.glyphs} (cached runs ${s.textHits}) · ` +
+          `clusters ${s.clusters} · selected ${s.selected} · outside BVH ${s.pending}\n` +
+          `Drag a card to move it · Shift+click to multi-select · double-click to add · Delete to hide · wheel to zoom`;
+      },
+    });
   </script>
 </body>
 </html>
