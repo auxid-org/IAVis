@@ -58,6 +58,43 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.target }} --config Release
 
+      - name: Test
+        run: ctest --preset ${{ matrix.target }}
+
+  build-wasm:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [IAVis-wasm32-emscripten]
+        std: [20, 23]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.1
+
+      - name: Prepare Emscripten sysroot
+        run: embuilder build sysroot
+
+      - name: Configure
+        run: emcmake cmake --preset ${{ matrix.target }} -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.target }} --config Release
+
   build-windows:
     # VS 2026's MSVC 14.51 crashes while building Auxid's modules (C1116), so
     # stay on the v143 toolset.
