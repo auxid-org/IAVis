@@ -9,7 +9,7 @@
 
 /**
  * @file pipelines.cpp
- * @brief Vulkan pipeline and shader setup for main and shadow passes.
+ * @brief Pipeline and shader setup for the main and shadow passes (GLSL 450 on Vulkan, WGSL on WebGPU).
  */
 
 module;
@@ -19,6 +19,10 @@ module;
 
 #include <glm/glm.hpp>
 
+#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
+#include "../hpp/iavis3d_shaders_wgsl.hpp"
+#endif
+
 module iavis;
 
 import auxid;
@@ -26,6 +30,7 @@ import iavis.internal;
 
 namespace iavis
 {
+#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
   static constexpr const char *SHADOW_PASS_VERTEX_SHADER = R"(
 #version 450
 
@@ -261,7 +266,175 @@ void main() {
     out_color = vec4(final_color, tex_color.a);
 }
 )";
+#endif
 
+#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
+  /** @cond INTERNAL */
+  auto create_pipelines(Context &context) -> Result<void>
+  {
+    const ghi::BufferDesc buffer_descs[] = {
+        {
+            .size_bytes = sizeof(PerFrameUBO),
+            .usage = ghi::EBufferUsage::FrameBoundUniform,
+            .cpu_visible = true,
+        },
+        {
+            .size_bytes = sizeof(InstanceData) * context->max_instances,
+            .usage = ghi::EBufferUsage::FrameBoundStorage,
+            .cpu_visible = true,
+        },
+    };
+    ghi::Buffer *buffer_outs[] = {&context->per_frame_ubo, &context->instance_ssbo};
+    AU_TRY_DISCARD(ghi::create_buffers(context->device, buffer_descs, buffer_outs));
+
+    // group 0: materials + shadow map; group 1: per-frame UBO + instances; group 2: one texture.
+    const ghi::BindingLayoutEntry global_layout_entries[] = {
+        {
+            .binding = 1,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Fragment,
+            .type = ghi::EDescriptorType::StorageBuffer,
+            .read_only = true,
+        },
+        {
+            .binding = 2,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Fragment,
+            .type = ghi::EDescriptorType::SampledImage,
+            .depth_texture = true,
+        },
+    };
+    const ghi::BindingLayoutEntry per_frame_layout_entries[] = {
+        {
+            .binding = 0,
+            .count = 1,
+            .visibility = static_cast<ghi::EShaderStage>(static_cast<u32>(ghi::EShaderStage::Vertex) |
+                                                          static_cast<u32>(ghi::EShaderStage::Fragment)),
+            .type = ghi::EDescriptorType::UniformBuffer,
+        },
+        {
+            .binding = 1,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Vertex,
+            .type = ghi::EDescriptorType::StorageBuffer,
+            .read_only = true,
+        },
+    };
+    const ghi::BindingLayoutEntry texture_layout_entries[] = {
+        {
+            .binding = 0,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Fragment,
+            .type = ghi::EDescriptorType::SampledImage,
+        },
+        {
+            .binding = 1,
+            .count = 1,
+            .visibility = ghi::EShaderStage::Fragment,
+            .type = ghi::EDescriptorType::Sampler,
+        },
+    };
+    const Span<const ghi::BindingLayoutEntry> layout_entry_sets[] = {global_layout_entries, per_frame_layout_entries,
+                                                                     texture_layout_entries};
+    ghi::BindingLayout *layout_outs[] = {&context->global_ubo_layout, &context->per_frame_ubo_layout,
+                                         &context->texture_layout};
+    AU_TRY_DISCARD(ghi::create_binding_layouts(context->device, layout_entry_sets, layout_outs));
+
+    ghi::DescriptorTable *per_frame_table_out[] = {&context->per_frame_descriptor_table};
+    AU_TRY_DISCARD(ghi::create_descriptor_tables(context->device, true, context->per_frame_ubo_layout, per_frame_table_out));
+
+    const ghi::EFormat swapchain_format = ghi::get_swapchain_format(context->device);
+    const bool output_is_srgb =
+        swapchain_format == ghi::EFormat::R8G8B8A8Srgb || swapchain_format == ghi::EFormat::B8G8R8A8Srgb;
+    String main_src;
+    main_src.append(output_is_srgb ? "const OUTPUT_IS_SRGB: bool = true;\n" : "const OUTPUT_IS_SRGB: bool = false;\n");
+    main_src.append(wgsl3d::COMMON_WGSL);
+    main_src.append(wgsl3d::MAIN_PASS_WGSL);
+    String shadow_src;
+    shadow_src.append(wgsl3d::COMMON_WGSL);
+    shadow_src.append(wgsl3d::SHADOW_PASS_WGSL);
+
+    AU_TRY_VAR(main_vs, ghi::create_shader_from_wgsl(context->device, StringView(main_src.data(), main_src.size()),
+                                                     ghi::EShaderStage::Vertex, "vs_main"));
+    AU_TRY_VAR(main_fs, ghi::create_shader_from_wgsl(context->device, StringView(main_src.data(), main_src.size()),
+                                                     ghi::EShaderStage::Fragment, "fs_main"));
+    AU_TRY_VAR(shadow_vs, ghi::create_shader_from_wgsl(context->device, StringView(shadow_src.data(), shadow_src.size()),
+                                                       ghi::EShaderStage::Vertex, "vs_main"));
+    AU_TRY_VAR(shadow_fs, ghi::create_shader_from_wgsl(context->device, StringView(shadow_src.data(), shadow_src.size()),
+                                                       ghi::EShaderStage::Fragment, "fs_main"));
+
+    const ghi::VertexInputBinding vertex_bindings[] = {
+        {
+            .binding = 0,
+            .stride = sizeof(GeometryVertex),
+            .input_rate = ghi::EInputRate::Vertex,
+        },
+    };
+    const ghi::VertexInputAttribute vertex_attributes[] = {
+        {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
+        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(glm::vec4)},
+    };
+
+    // Same matrices as Vulkan with clip Y negated in the shaders, which puts the image on screen
+    // exactly as Vulkan does (Y-down framebuffer), so the screen-space winding and the cull mode
+    // are the same as on Vulkan too.
+    const ghi::BindingLayout main_binding_layouts[] = {context->global_ubo_layout, context->per_frame_ubo_layout,
+                                                       context->texture_layout};
+    AU_TRY_VAR(main_pass_pipeline, ghi::create_graphics_pipeline(context->device,
+                                                                 {
+                                                                     .vertex_shader = main_vs,
+                                                                     .fragment_shader = main_fs,
+                                                                     .cull_mode = ghi::ECullMode::Back,
+                                                                     .binding_layouts = main_binding_layouts,
+                                                                     .vertex_bindings = vertex_bindings,
+                                                                     .vertex_attributes = vertex_attributes,
+                                                                 }));
+    context->main_pass_pipeline = main_pass_pipeline;
+
+    // The shadow pass writes the shadow map, so it must not also bind it: per-frame data only.
+    const ghi::EFormat shadow_color_formats[] = {ghi::EFormat::R8G8B8A8Unorm};
+    const ghi::BindingLayout shadow_binding_layouts[] = {context->per_frame_ubo_layout};
+    AU_TRY_VAR(shadow_pass_pipeline, ghi::create_graphics_pipeline(context->device,
+                                                                   {
+                                                                       .vertex_shader = shadow_vs,
+                                                                       .fragment_shader = shadow_fs,
+                                                                       .depth_target_format = ghi::EFormat::D32Sfloat,
+                                                                       .color_target_formats = shadow_color_formats,
+                                                                       .enable_depth_test = true,
+                                                                       .cull_mode = ghi::ECullMode::Back,
+                                                                       .blend_mode = ghi::EBlendMode::Opaque,
+                                                                       .binding_layouts = shadow_binding_layouts,
+                                                                       .vertex_bindings = vertex_bindings,
+                                                                       .vertex_attributes = vertex_attributes,
+                                                                   }));
+    context->shadow_pass_pipeline = shadow_pass_pipeline;
+
+    const ghi::Shader shaders[] = {main_vs, main_fs, shadow_vs, shadow_fs};
+    ghi::destroy_shaders(context->device, shaders);
+
+    const ghi::ImageDesc shadow_image_descs[] = {
+        {.width = 2048,
+         .height = 2048,
+         .format = ghi::EFormat::D32Sfloat,
+         .usage = ghi::EImageUsage::DepthTarget | ghi::EImageUsage::Sampled,
+         .debug_name = "ShadowMap"},
+        {.width = 2048,
+         .height = 2048,
+         .format = ghi::EFormat::R8G8B8A8Unorm,
+         .usage = ghi::EImageUsage::ColorTarget,
+         .debug_name = "ShadowDummyColor"},
+    };
+    ghi::Image *shadow_image_outs[] = {&context->shadow_map, &context->shadow_dummy_color};
+    AU_TRY_DISCARD(ghi::create_images(context->device, shadow_image_descs, shadow_image_outs));
+
+    const ghi::DescriptorUpdate per_frame_updates[] = {
+        {.table = context->per_frame_descriptor_table, .binding = 0, .array_element = 0, .buffer = context->per_frame_ubo},
+        {.table = context->per_frame_descriptor_table, .binding = 1, .array_element = 0, .buffer = context->instance_ssbo},
+    };
+    ghi::update_descriptor_tables(context->device, per_frame_updates);
+    return {};
+  }
+#else
   /** @cond INTERNAL */
   auto create_pipelines(Context &context) -> Result<void>
   {
@@ -453,5 +626,6 @@ void main() {
 
     return {};
   }
+#endif
   /** @endcond */
 } // namespace iavis

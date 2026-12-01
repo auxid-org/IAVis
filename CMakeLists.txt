@@ -34,17 +34,18 @@ auxid_setup_project()
 
 include(cmake/docs.cmake)
 
+# On Emscripten the 3D renderer is on for a standalone build (its sample) and off for a parent
+# project that only wants Canvas2D.
 if (EMSCRIPTEN)
-    set(_iavis_default_3d OFF)
-    set(_iavis_default_examples ${IAVis_IS_TOP_LEVEL})
+    set(_iavis_default_3d ${IAVis_IS_TOP_LEVEL})
 else ()
     set(_iavis_default_3d ON)
-    set(_iavis_default_examples ${IAVis_IS_TOP_LEVEL})
 endif ()
+set(_iavis_default_examples ${IAVis_IS_TOP_LEVEL})
 
 option(IAVis_BUILD_CORE "Build IAVisCore (CPU spatial, Camera2D, FlatBvh, SDF text)" ON)
 option(IAVis_BUILD_CANVAS2D "Build IAVisCanvas2D (GPU-driven 2D canvas over IAGHI)" ON)
-option(IAVis_BUILD_3D "Build IAVis 3D Vulkan renderer" ${_iavis_default_3d})
+option(IAVis_BUILD_3D "Build the IAVis 3D renderer" ${_iavis_default_3d})
 option(IAVis_BUILD_TESTS "Build IAVis unit tests" ${IAVis_IS_TOP_LEVEL})
 option(IAVis_BUILD_EXAMPLES "Build examples" ${_iavis_default_examples})
 

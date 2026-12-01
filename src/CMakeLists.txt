@@ -72,7 +72,7 @@ if (IAVis_BUILD_CANVAS2D)
 endif ()
 
 # -----------------------------------------------------------------------------
-# IAVis (3D): Existing 3D Vulkan visualization target
+# IAVis (3D): 3D renderer over IAGHI (GLSL 450 on Vulkan, WGSL on WebGPU)
 # -----------------------------------------------------------------------------
 if (IAVis_BUILD_3D)
     set(IAVIS_MODULE_FILES
@@ -112,6 +112,10 @@ if (IAVis_BUILD_3D)
             glm
             IAGHI
     )
+
+    if (EMSCRIPTEN OR IAGHI_BACKEND_WEBGPU)
+        target_compile_definitions(IAVis PRIVATE IAVIS_BACKEND_WEBGPU=1)
+    endif ()
 
     if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND WIN32)
         target_link_libraries(IAVis PRIVATE stdc++exp)
