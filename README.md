@@ -208,6 +208,20 @@ The API is declared in [iavis.cppm](src/modules/iavis.cppm), [iavis-definitions.
 
 Run them from the repository root, so they find their texture in `examples/res`.
 
+The WebGPU samples build with the `IAVis-wasm32-emscripten` preset:
+
+| Example | Shows |
+| --- | --- |
+| [webgpu-canvas2d](examples/webgpu-canvas2d/cpp/main.cpp) | 3,000 cards with ports and connectors on `Canvas2D`: SDF labels at LOD 0, GPU culling at LOD 1, BVH clusters at LOD 2, BVH hit-testing, Shift+click multi-select through `CARD_FLAG_SELECTED`, and card dragging through dirty patches |
+
+A threaded WASM build (the default) needs a cross-origin isolated page, so serve the output with [serve.py](examples/serve.py), which adds the COOP/COEP headers:
+
+```bash
+python3 examples/serve.py out/build/IAVis-wasm32-emscripten/bin/Release
+```
+
+Then open `http://localhost:8000/iavis-webgpu-canvas2d.html` in a browser with WebGPU.
+
 ## Building & Testing
 
 ### CMake Options
@@ -218,7 +232,7 @@ Run them from the repository root, so they find their texture in `examples/res`.
 | `IAVis_BUILD_CANVAS2D` | `ON` | `ON` | Build `IAVisCanvas2D` (`iavis.canvas2d`) |
 | `IAVis_BUILD_3D` | `ON` | `OFF` | Build 3D Vulkan `IAVis` target |
 | `IAVis_BUILD_TESTS` | `ON` (top-level) | `OFF` | Build `IAVisTestSuite` (`iavis.spatial` & `iavis.text` tests) |
-| `IAVis_BUILD_EXAMPLES` | `ON` (top-level) | `OFF` | Build 3D SDL3 examples |
+| `IAVis_BUILD_EXAMPLES` | `ON` (top-level) | `ON` (top-level) | Build the examples: 3D SDL3 ones on desktop, WebGPU ones on Emscripten |
 
 ### Desktop (Linux / Windows)
 

@@ -246,11 +246,9 @@ namespace iavis
         [&](u32 prim) noexcept -> u32 { return rgba[prim]; });
   }
 
-  auto FlatBvh::build_rects_filtered(au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
-                                     au::Span<const f32> h, au::Span<const u32> rgba, au::Span<const u32> flags,
-                                     u32 deleted_mask) -> void
+  template<typename GetAabbFn, typename GetColorFn, typename IsLiveFn>
+  auto FlatBvh::build_filtered(u32 total, GetAabbFn &&get_aabb, GetColorFn &&get_color, IsLiveFn &&is_live) -> void
   {
-    const u32 total = static_cast<u32>(x.size());
     clear();
     if (total == 0)
       return;
@@ -259,10 +257,11 @@ namespace iavis
     u32 live_count = 0;
     for (u32 i = 0; i < total; ++i)
     {
-      if ((flags[i] & deleted_mask) != 0u)
+      if (!is_live(i))
         continue;
-      const f32 cx = x[i] + 0.5f * w[i];
-      const f32 cy = y[i] + 0.5f * h[i];
+      const Aabb2D b = get_aabb(i);
+      const f32 cx = b.center_x();
+      const f32 cy = b.center_y();
       centroid_bounds.expand(cx, cy, cx, cy);
       ++live_count;
     }
@@ -276,10 +275,11 @@ namespace iavis
     entries.reserve(live_count);
     for (u32 i = 0; i < total; ++i)
     {
-      if ((flags[i] & deleted_mask) != 0u)
+      if (!is_live(i))
         continue;
-      const f32 nx = ((x[i] + 0.5f * w[i]) - centroid_bounds.min_x) * inv_dx;
-      const f32 ny = ((y[i] + 0.5f * h[i]) - centroid_bounds.min_y) * inv_dy;
+      const Aabb2D b = get_aabb(i);
+      const f32 nx = (b.center_x() - centroid_bounds.min_x) * inv_dx;
+      const f32 ny = (b.center_y() - centroid_bounds.min_y) * inv_dy;
       entries.push_back(MortonEntry{morton2d(nx, ny), i});
     }
 
@@ -290,14 +290,11 @@ namespace iavis
     for (u32 i = 0; i < live_count; ++i)
       indices[i] = entries[i].index;
 
-    build_from_sorted(
-        live_count,
-        [&](u32 prim) noexcept -> Aabb2D { return Aabb2D{x[prim], y[prim], x[prim] + w[prim], y[prim] + h[prim]}; },
-        [&](u32 prim) noexcept -> u32 { return rgba[prim]; });
+    build_from_sorted(live_count, get_aabb, get_color);
   }
 
-  auto FlatBvh::refit_rect_item(u32 item_idx, au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
-                                au::Span<const f32> h, au::Span<const u32> flags, u32 deleted_mask) -> bool
+  template<typename GetAabbFn, typename IsLiveFn>
+  auto FlatBvh::refit_leaf_of(u32 item_idx, GetAabbFn &&get_aabb, IsLiveFn &&is_live) -> bool
   {
     if (item_idx >= item_to_leaf.size())
       return false;
@@ -311,9 +308,9 @@ namespace iavis
     for (u32 i = 0; i < leaf.count; ++i)
     {
       const u32 prim = indices[leaf.first_or_left + i];
-      if (!flags.empty() && prim < flags.size() && (flags[prim] & deleted_mask) != 0u)
+      if (!is_live(prim))
         continue;
-      box.expand(x[prim], y[prim], x[prim] + w[prim], y[prim] + h[prim]);
+      box.expand(get_aabb(prim));
       ++alive;
     }
 
@@ -347,6 +344,40 @@ namespace iavis
       cur = node_parent[cur];
     }
     return true;
+  }
+
+  auto FlatBvh::build_rects_filtered(au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
+                                     au::Span<const f32> h, au::Span<const u32> rgba, au::Span<const u32> flags,
+                                     u32 deleted_mask) -> void
+  {
+    build_filtered(
+        static_cast<u32>(x.size()),
+        [&](u32 i) noexcept -> Aabb2D { return Aabb2D{x[i], y[i], x[i] + w[i], y[i] + h[i]}; },
+        [&](u32 i) noexcept -> u32 { return rgba[i]; },
+        [&](u32 i) noexcept -> bool { return (flags[i] & deleted_mask) == 0u; });
+  }
+
+  auto FlatBvh::refit_rect_item(u32 item_idx, au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
+                                au::Span<const f32> h, au::Span<const u32> flags, u32 deleted_mask) -> bool
+  {
+    return refit_leaf_of(
+        item_idx, [&](u32 i) noexcept -> Aabb2D { return Aabb2D{x[i], y[i], x[i] + w[i], y[i] + h[i]}; },
+        [&](u32 i) noexcept -> bool { return flags.empty() || i >= flags.size() || (flags[i] & deleted_mask) == 0u; });
+  }
+
+  auto FlatBvh::build_items(const RectItems2D &items, u32 deleted_mask) -> void
+  {
+    build_filtered(
+        items.count, [&](u32 i) noexcept -> Aabb2D { return items.rect(i); },
+        [&](u32 i) noexcept -> u32 { return items.rgba(i); },
+        [&](u32 i) noexcept -> bool { return (items.flags(i) & deleted_mask) == 0u; });
+  }
+
+  auto FlatBvh::refit_item(u32 item_idx, const RectItems2D &items, u32 deleted_mask) -> bool
+  {
+    return refit_leaf_of(
+        item_idx, [&](u32 i) noexcept -> Aabb2D { return items.rect(i); },
+        [&](u32 i) noexcept -> bool { return i < items.count && (items.flags(i) & deleted_mask) == 0u; });
   }
 
   auto FlatBvh::build_aabbs(au::Span<const Aabb2D> boxes, au::Span<const u32> rgba) -> void
@@ -482,8 +513,8 @@ namespace iavis
     return hit_test_rect(wx, wy, x, y, w, h, {}, 0u);
   }
 
-  auto FlatBvh::hit_test_rect(f32 wx, f32 wy, au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
-                              au::Span<const f32> h, au::Span<const u32> flags, u32 deleted_mask) const -> u32
+  template<typename GetAabbFn, typename IsLiveFn>
+  auto FlatBvh::hit_test_impl(f32 wx, f32 wy, GetAabbFn &&get_aabb, IsLiveFn &&is_live) const -> u32
   {
     if (nodes.empty())
       return INVALID_INDEX;
@@ -504,9 +535,10 @@ namespace iavis
         for (u32 i = 0; i < n.count; ++i)
         {
           const u32 idx = indices[n.first_or_left + i];
-          if (!flags.empty() && (flags[idx] & deleted_mask) != 0u)
+          if (!is_live(idx))
             continue;
-          if (wx >= x[idx] && wx <= x[idx] + w[idx] && wy >= y[idx] && wy <= y[idx] + h[idx])
+          const Aabb2D b = get_aabb(idx);
+          if (wx >= b.min_x && wx <= b.max_x && wy >= b.min_y && wy <= b.max_y)
           {
             if (best_id == INVALID_INDEX || idx > best_id)
               best_id = idx;
@@ -523,5 +555,20 @@ namespace iavis
       }
     }
     return best_id;
+  }
+
+  auto FlatBvh::hit_test_rect(f32 wx, f32 wy, au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
+                              au::Span<const f32> h, au::Span<const u32> flags, u32 deleted_mask) const -> u32
+  {
+    return hit_test_impl(
+        wx, wy, [&](u32 i) noexcept -> Aabb2D { return Aabb2D{x[i], y[i], x[i] + w[i], y[i] + h[i]}; },
+        [&](u32 i) noexcept -> bool { return flags.empty() || (flags[i] & deleted_mask) == 0u; });
+  }
+
+  auto FlatBvh::hit_test_items(f32 wx, f32 wy, const RectItems2D &items, u32 deleted_mask) const -> u32
+  {
+    return hit_test_impl(
+        wx, wy, [&](u32 i) noexcept -> Aabb2D { return items.rect(i); },
+        [&](u32 i) noexcept -> bool { return (items.flags(i) & deleted_mask) == 0u; });
   }
 } // namespace iavis
