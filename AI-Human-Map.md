@@ -8,24 +8,24 @@ This file records which parts of IAVis were written by people and which by AI, a
 
 | | Human | Claude Opus 5.5 | Gemini 4 Neon | All AI |
 | --- | --- | --- | --- | --- |
-| Whole repository, 14,477 lines | **19.6%** | 18.5% | 61.9% | **80.4%** |
-| Library only, 11,313 lines | **16.1%** | 10.5% | 73.4% | **83.9%** |
-| AI commits | | 19 | 8 | 27 |
+| Whole repository, 14,477 lines | **19.5%** | 18.6% | 61.9% | **80.5%** |
+| Library only, 11,313 lines | **16.0%** | 10.6% | 73.4% | **84.0%** |
+| AI commits | | 20 | 8 | 28 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
-These numbers follow moved and copied lines back to their source. Without that, AI is 80.6% of the repository instead of 80.4%.
+These numbers follow moved and copied lines back to their source. Without that, AI is 80.7% of the repository instead of 80.5%.
 
 ## By area
 
 | Area | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon | Files with no AI code commits |
 | --- | --- | --- | --- | --- | --- |
-| Library | 11,313 | 1,823 (16.1%) | 1,186 (10.5%) | 8,304 (73.4%) | 0 of 22 |
+| Library | 11,313 | 1,815 (16.0%) | 1,194 (10.6%) | 8,304 (73.4%) | 0 of 22 |
 | Examples | 751 | 338 (45.0%) | 409 (54.5%) | 4 (0.5%) | 1 of 8 |
 | Build files and presets | 481 | 303 (63.0%) | 47 (9.8%) | 131 (27.2%) | 5 of 12 |
 | CI, tools and config | 1,561 | 237 (15.2%) | 889 (57.0%) | 435 (27.9%) | 6 of 17 |
 | README and docs | 371 | 136 (36.7%) | 152 (41.0%) | 83 (22.4%) | 2 of 5 |
-| **Total** | 14,477 | 2,837 (19.6%) | 2,683 (18.5%) | 8,957 (61.9%) | 14 of 64 |
+| **Total** | 14,477 | 2,829 (19.5%) | 2,691 (18.6%) | 8,957 (61.9%) | 14 of 64 |
 
 ## Files with AI-written lines
 
@@ -36,17 +36,17 @@ Each count is the number of lines that survive today. The few human lines in fil
 | File | Lines | Human | Claude Opus 5.5 | Gemini 4 Neon | What the AI wrote |
 | --- | --- | --- | --- | --- | --- |
 | [src/cpp/canvas2d.cpp](src/cpp/canvas2d.cpp) | 1,223 | 3 (0%) | 75 | 1,145 | GPU-driven 2D canvas renderer over IAGHI (compute culling, partial patching, dual WGSL/GLSL pipelines) |
-| [src/cpp/scene2d.cpp](src/cpp/scene2d.cpp) | 515 | 4 (1%) | 507 | 4 | TODO |
+| [src/cpp/scene2d.cpp](src/cpp/scene2d.cpp) | 515 | 0 (0%) | 511 | 4 | LiveRectIndex2D (pending items, rebuild policy) and Scene2D editing: incidence, move, hide/restore, selection, picking |
 | [src/cpp/spatial.cpp](src/cpp/spatial.cpp) | 495 | 0 (0%) | 51 | 444 | Morton-ordered FlatBvh build, incremental refit, frustum query, hit-test, and LOD 2 cluster emission |
 | [src/cpp/text.cpp](src/cpp/text.cpp) | 83 | 0 (0%) | 0 | 83 | SDF font atlas accessor, ASCII text measurement, and instanced GlyphQuad layout packer |
 | [src/hpp/canvas2d_shaders_glsl.hpp](src/hpp/canvas2d_shaders_glsl.hpp) | 711 | 0 (0%) | 25 | 686 | Vulkan GLSL 450 compute and graphics shaders for Canvas2D |
 | [src/hpp/canvas2d_shaders_wgsl.hpp](src/hpp/canvas2d_shaders_wgsl.hpp) | 1,072 | 0 (0%) | 44 | 1,028 | WebGPU WGSL compute and graphics shaders for Canvas2D |
 | [src/hpp/iavis_font_atlas.LICENSE.txt](src/hpp/iavis_font_atlas.LICENSE.txt) | 76 | 0 (0%) | 76 | 0 | Source note for the atlas plus Adobe's copyright line and the SIL Open Font License 1.1 text, copied from adobe-fonts/source-sans |
 | [src/hpp/iavis_font_atlas.hpp](src/hpp/iavis_font_atlas.hpp) | 4,212 | 0 (0%) | 0 | 4,212 | Generated embedded 512x192 R8 SDF ASCII font atlas data and glyph metrics |
-| [src/modules/iavis-canvas2d.cppm](src/modules/iavis-canvas2d.cppm) | 198 | 0 (0%) | 3 | 195 | Public iavis.canvas2d module interface (Card2D, Marker2D, Bezier2D, Primitive2D, Canvas2D) |
-| [src/modules/iavis-scene2d.cppm](src/modules/iavis-scene2d.cppm) | 378 | 4 (1%) | 261 | 113 | TODO |
+| [src/modules/iavis-canvas2d.cppm](src/modules/iavis-canvas2d.cppm) | 198 | 0 (0%) | 3 | 195 | Public iavis.canvas2d module interface (Canvas2D, scene data and frame params; re-exports iavis.scene2d) |
+| [src/modules/iavis-scene2d.cppm](src/modules/iavis-scene2d.cppm) | 378 | 0 (0%) | 265 | 113 | iavis.scene2d interface: the Card2D/Marker2D/Bezier2D record types (moved from canvas2d), LiveRectIndex2D, Scene2D |
 | [src/modules/iavis-spatial.cppm](src/modules/iavis-spatial.cppm) | 396 | 0 (0%) | 47 | 349 | Public iavis.spatial module interface (Camera2D, Aabb2D, Bezier helpers, Cluster2D, FlatBvh) |
-| [src/modules/iavis-text.cppm](src/modules/iavis-text.cppm) | 142 | 0 (0%) | 97 | 45 | Public iavis.text module interface (SdfAtlasInfo, GlyphQuad, measure_text, emit_text) |
+| [src/modules/iavis-text.cppm](src/modules/iavis-text.cppm) | 142 | 0 (0%) | 97 | 45 | Public iavis.text module interface (SdfAtlasInfo, GlyphQuad, measure_text, emit_text); the AI added TextRunCache |
 
 ### Examples
 
@@ -124,6 +124,7 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `861aef5` | 2026-12-01 | Claude Opus 5.5 | Claude | [SRC]: Scene2D::finalize Can Skip The BVH Build |
 | `29f3bfd` | 2026-12-01 | Claude Opus 5.5 | Claude | [SRC]: attachCanvasInput Listens Only For Handlers It Was Given |
 | `14a7253` | 2026-12-01 | Claude Opus 5.5 | Claude | [EXAMPLES]: Rebuild The Canvas2D Sample On Scene2D, Add @iavis/canvas |
 | `3faa810` | 2026-12-01 | Claude Opus 5.5 | Claude | [SRC]: Add iavis.scene2d: Editable 2D Scene, Live BVH Index, Text Run Cache |
