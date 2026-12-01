@@ -5,6 +5,7 @@ if (IAVis_BUILD_CORE)
     add_library(IAVisCore STATIC
             cpp/spatial.cpp
             cpp/text.cpp
+            cpp/scene2d.cpp
     )
     add_library(IAVis::Core ALIAS IAVisCore)
 
@@ -18,6 +19,7 @@ if (IAVis_BUILD_CORE)
             FILES
                 modules/iavis-spatial.cppm
                 modules/iavis-text.cppm
+                modules/iavis-scene2d.cppm
     )
 
     set_target_properties(IAVisCore PROPERTIES CXX_SCAN_FOR_MODULES ON)

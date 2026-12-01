@@ -212,7 +212,7 @@ The WebGPU samples build with the `IAVis-wasm32-emscripten` preset:
 
 | Example | Shows |
 | --- | --- |
-| [webgpu-canvas2d](examples/webgpu-canvas2d/cpp/main.cpp) | 3,000 cards with ports and connectors on `Canvas2D`: SDF labels at LOD 0, GPU culling at LOD 1, BVH clusters at LOD 2, BVH hit-testing, Shift+click multi-select through `CARD_FLAG_SELECTED`, and card dragging through dirty patches |
+| [webgpu-canvas2d](examples/webgpu-canvas2d/cpp/main.cpp) | 3,000 cards with ports and connectors on `Canvas2D` and `Scene2D`. SDF labels (cached with `TextRunCache`) at LOD 0, GPU culling at LOD 1, BVH clusters at LOD 2. Hit-testing, Shift+click multi-select, dragging through dirty patches, double-click to add a card, Delete to hide the selection. The page uses [@iavis/canvas](web/iavis-canvas/README.md) |
 
 A threaded WASM build (the default) needs a cross-origin isolated page, so serve the output with [serve.py](examples/serve.py), which adds the COOP/COEP headers:
 

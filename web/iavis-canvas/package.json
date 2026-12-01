@@ -1,0 +1,17 @@
+{
+  "name": "@iavis/canvas",
+  "version": "0.1.0",
+  "description": "Browser glue for IAVis WebGPU canvases compiled to WASM: module loading, canvas sizing and input, frame loop, struct reads.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "sideEffects": false
+}
