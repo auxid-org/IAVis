@@ -79,7 +79,9 @@ export function watchCanvasSize(canvas, onResize, { container = canvas, maxDpr =
 /**
  * Forwards pointer and wheel input on `canvas` in canvas-local CSS pixels. Pointer capture keeps
  * a drag going outside the canvas. Wheel is non-passive (the page doesn't scroll) and reports a
- * zoom factor: exp(-deltaY * wheelSpeed). Every handler is optional. Returns a detach function.
+ * zoom factor: exp(-deltaY * wheelSpeed). Every handler is optional, and only the events that have
+ * one are listened to (pointer events if any of down / move / up / cancel is given). Returns a
+ * detach function.
  */
 export function attachCanvasInput(canvas, handlers, { wheelSpeed = 0.0015 } = {}) {
   const local = (e) => {
@@ -93,30 +95,35 @@ export function attachCanvasInput(canvas, handlers, { wheelSpeed = 0.0015 } = {}
     on.push([type, fn, opts]);
   };
 
-  add('pointerdown', (e) => {
-    canvas.setPointerCapture?.(e.pointerId);
-    const p = local(e);
-    handlers.down?.(p.x, p.y, e.button, mods(e), e);
-  });
-  add('pointermove', (e) => {
-    const p = local(e);
-    handlers.move?.(p.x, p.y, e.movementX, e.movementY, mods(e), e);
-  });
-  const up = (e) => {
-    const p = local(e);
-    handlers.up?.(p.x, p.y, e);
-  };
-  add('pointerup', up);
-  add('pointercancel', (e) => (handlers.cancel ? handlers.cancel(e) : up(e)));
-  add(
-    'wheel',
-    (e) => {
-      e.preventDefault();
+  const pointer = handlers.down || handlers.move || handlers.up || handlers.cancel;
+  if (pointer) {
+    add('pointerdown', (e) => {
+      canvas.setPointerCapture?.(e.pointerId);
       const p = local(e);
-      handlers.wheel?.(p.x, p.y, Math.exp(-e.deltaY * wheelSpeed), e);
-    },
-    { passive: false }
-  );
+      handlers.down?.(p.x, p.y, e.button, mods(e), e);
+    });
+    add('pointermove', (e) => {
+      const p = local(e);
+      handlers.move?.(p.x, p.y, e.movementX, e.movementY, mods(e), e);
+    });
+    const up = (e) => {
+      const p = local(e);
+      handlers.up?.(p.x, p.y, e);
+    };
+    add('pointerup', up);
+    add('pointercancel', (e) => (handlers.cancel ? handlers.cancel(e) : up(e)));
+  }
+  if (handlers.wheel) {
+    add(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        const p = local(e);
+        handlers.wheel(p.x, p.y, Math.exp(-e.deltaY * wheelSpeed), e);
+      },
+      { passive: false }
+    );
+  }
   if (handlers.dblclick) {
     add('dblclick', (e) => {
       const p = local(e);
