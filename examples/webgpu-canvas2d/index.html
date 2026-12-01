@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IAVis WebGPU Canvas2D</title>
+  <style>
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0a0b0e;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #e5e7eb;
+    }
+    canvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      touch-action: none;
+    }
+    #hud {
+      position: fixed;
+      left: 12px;
+      top: 12px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      background: rgba(15, 20, 30, 0.82);
+      font-size: 12px;
+      line-height: 1.6;
+      pointer-events: none;
+      white-space: pre;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="hud">Starting WebGPU…</div>
+  <script type="module">
+    import createCanvas2DSample from "./iavis-webgpu-canvas2d.mjs";
+
+    const canvas = document.getElementById("canvas");
+    const hud = document.getElementById("hud");
+    if (!navigator.gpu) {
+      hud.textContent = "This browser has no WebGPU (navigator.gpu is missing).";
+      throw new Error("WebGPU unavailable");
+    }
+
+    const mod = await createCanvas2DSample({ canvas });
+
+    function syncSize() {
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+      const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      mod._c2d_resize(w, h, dpr);
+    }
+    window.addEventListener("resize", syncSize);
+    syncSize();
+
+    const local = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      const [x, y] = local(e);
+      mod._c2d_pointer_down(x, y, e.shiftKey ? 1 : 0);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      const [x, y] = local(e);
+      mod._c2d_pointer_move(x, y);
+    });
+    const up = () => mod._c2d_pointer_up();
+    canvas.addEventListener("pointerup", up);
+    canvas.addEventListener("pointercancel", up);
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const [x, y] = local(e);
+      mod._c2d_wheel(x, y, Math.exp(-e.deltaY * 0.0015));
+    }, { passive: false });
+
+    const statsPtr = mod._malloc(7 * 4);
+    const lodNames = ["LOD 0 (full)", "LOD 1 (GPU-culled)", "LOD 2 (BVH clusters)"];
+    const states = ["failed", "starting", "ready"];
+    function updateHud() {
+      mod._c2d_stats(statsPtr);
+      const s = mod.HEAPU32.subarray(statsPtr >>> 2, (statsPtr >>> 2) + 7);
+      hud.textContent =
+        `WebGPU: ${states[s[0]]}   ${lodNames[s[1]]}   zoom ${(s[2] / 1000).toFixed(2)}\n` +
+        `3,000 cards · visible ${s[3]} · glyphs ${s[4]} · clusters ${s[5]} · selected ${s[6]}\n` +
+        `Drag a card to move it (Shift+click to multi-select) · drag empty space to pan · wheel to zoom`;
+      requestAnimationFrame(updateHud);
+    }
+    requestAnimationFrame(updateHud);
+  </script>
+</body>
+</html>
