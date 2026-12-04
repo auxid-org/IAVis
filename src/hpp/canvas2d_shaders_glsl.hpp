@@ -285,21 +285,13 @@ float grid_dot_layer(vec2 wp, float spacing, float zoom, float dot_px) {
 }
 void main() {
   vec2 wp = vec2(cam.origin_x + in_screen_px.x / cam.zoom, cam.origin_y + in_screen_px.y / cam.zoom);
-  vec2 uvn = in_screen_px / max(vec2(cam.viewport_w, cam.viewport_h), vec2(1.0)) - vec2(0.5);
-  float vig = clamp(dot(uvn, uvn) * 1.45, 0.0, 1.0);
-  vec3 col = mix(vec3(0.049, 0.056, 0.075), vec3(0.029, 0.034, 0.047), vig);
-  float g0 = grid_line_layer(wp, 20.0, cam.zoom) * 0.055;
-  float g1 = grid_line_layer(wp, 100.0, cam.zoom) * 0.125;
-  float g2 = grid_line_layer(wp, 500.0, cam.zoom) * 0.145;
-  float g3 = grid_line_layer(wp, 2500.0, cam.zoom) * 0.145;
-  float g4 = grid_line_layer(wp, 12500.0, cam.zoom) * 0.130;
-  col = mix(col, vec3(0.42, 0.50, 0.65), clamp(max(max(g0, g1), max(max(g2, g3), g4)), 0.0, 0.22));
-  float d1 = grid_dot_layer(wp, 100.0, cam.zoom, 1.45) * 0.36;
-  float d2 = grid_dot_layer(wp, 500.0, cam.zoom, 1.60) * 0.38;
-  float d3 = grid_dot_layer(wp, 2500.0, cam.zoom, 1.70) * 0.38;
-  col = mix(col, vec3(0.52, 0.62, 0.78), clamp(max(d1, max(d2, d3)), 0.0, 0.42));
-  col = mix(col, vec3(0.34, 0.54, 0.85), (1.0 - smoothstep(0.4, 1.35, abs(wp.x) * cam.zoom)) * 0.22);
-  col = mix(col, vec3(0.34, 0.54, 0.85), (1.0 - smoothstep(0.4, 1.35, abs(wp.y) * cam.zoom)) * 0.22);
+  // Flat graphite ground with a dot grid: fine dots every 24 units, coarse every 120 and 600.
+  vec3 col = vec3(0.074, 0.072, 0.083);
+  float d0 = grid_dot_layer(wp, 24.0, cam.zoom, 0.85) * 0.30;
+  float d1 = grid_dot_layer(wp, 120.0, cam.zoom, 1.35) * 0.42;
+  float d2 = grid_dot_layer(wp, 600.0, cam.zoom, 1.75) * 0.42;
+  float d3 = grid_dot_layer(wp, 3000.0, cam.zoom, 2.0) * 0.40;
+  col = mix(col, vec3(0.62, 0.60, 0.66), clamp(max(max(d0, d1), max(d2, d3)), 0.0, 0.5));
   out_color = encode_output(vec4(col, 1.0));
 }
 )glsl";
@@ -355,6 +347,7 @@ layout(location = 1) out vec4 out_col;
 layout(location = 2) out float out_half_w;
 layout(location = 3) out float out_t;
 layout(location = 4) flat out uint out_hi;
+layout(location = 5) flat out uint out_rail;
 vec2 eval_bez(vec2 p0, vec2 p1, vec2 p2, vec2 p3, float t) {
   float mt = 1.0 - t;
   return (mt*mt*mt)*p0 + (3.0*mt*mt*t)*p1 + (3.0*mt*t*t)*p2 + (t*t*t)*p3;
@@ -391,13 +384,15 @@ void main() {
               ((cam.selected_card != 0xFFFFFFFFu) && (e.src_card == cam.selected_card || e.dst_card == cam.selected_card));
   bool chov = (cam.hovered_card != 0xFFFFFFFFu) && (e.src_card == cam.hovered_card || e.dst_card == cam.hovered_card);
   bool prio = esel || csel || chov;
-  float base_h = (cam.lod_level == 0u) ? max(1.15, 1.40 * min(cam.zoom, 1.6)) : 0.90;
+  bool rail = (e.flags & 4u) != 0u && cam.lod_level == 0u;
+  float base_h = (cam.lod_level == 0u) ? max(1.05, 1.25 * min(cam.zoom, 1.6)) : 0.90;
+  if (rail) base_h = max(2.2, 2.6 * min(cam.zoom, 1.6));
   float hw = esel ? (base_h + 1.85) : ((csel || chov) ? (base_h + 0.9) : base_h);
-  float pad = 1.2 + ((cam.lod_level == 0u) ? 1.15 : 0.0);
+  float pad = 1.2;
   vec2 fw = pos_w + normal * (side * (hw + pad) / cam.zoom);
   vec4 col = unpack_rgba(e.rgba);
-  if (esel || csel) col = vec4(1.0, 0.843, 0.0, 1.0);
-  else if (chov) col = vec4(min(col.rgb * 1.4 + vec3(0.2), vec3(1.0)), 1.0);
+  if (esel || csel) col = vec4(0.37, 0.92, 0.80, 1.0);
+  else if (chov) col = vec4(min(col.rgb * 1.25 + vec3(0.12), vec3(1.0)), 1.0);
   else col.a = (cam.lod_level == 1u) ? 0.72 : 0.96;
   gl_Position = vec4(world_to_ndc(fw.x, fw.y), bezier_z(eidx, prio), 1.0);
   out_side = side * (hw + pad);
@@ -405,6 +400,7 @@ void main() {
   out_half_w = hw;
   out_t = t;
   out_hi = (esel || csel) ? 1u : 0u;
+  out_rail = rail ? 1u : 0u;
 }
 )glsl";
 
@@ -414,22 +410,20 @@ layout(location = 1) in vec4 in_col;
 layout(location = 2) in float in_half_w;
 layout(location = 3) in float in_t;
 layout(location = 4) flat in uint in_hi;
+layout(location = 5) flat in uint in_rail;
 layout(location = 0) out vec4 out_color;
 void main() {
   float d = abs(in_side);
-  if (cam.lod_level == 0u) {
-    float ow = in_half_w + 1.15;
-    float ocov = 1.0 - smoothstep(ow - 0.55, ow + 0.55, d);
-    if (ocov <= 0.16) discard;
-    float cm = 1.0 - smoothstep(in_half_w - 0.55, in_half_w + 0.55, d);
-    vec3 crgb = in_col.rgb;
-    if (in_hi != 0u) crgb *= (0.88 + 0.12 * sin((in_t * 14.0 - cam.time_sec * 5.0) * 3.14159));
-    out_color = encode_output(vec4(mix(vec3(0.032, 0.038, 0.052), crgb, cm), mix(0.78, in_col.a, cm) * ocov));
-    return;
-  }
   float cov = 1.0 - smoothstep(in_half_w - 0.60, in_half_w + 0.60, d);
   if (cov <= 0.16) discard;
-  out_color = encode_output(vec4(in_col.rgb, in_col.a * cov));
+  float a = in_col.a * cov;
+  if (in_rail != 0u) {
+    // Flow wires are two thin rails with a faint fill between them.
+    float gh = max(in_half_w - 1.25, 0.0);
+    a *= 1.0 - (1.0 - smoothstep(gh - 0.5, gh + 0.5, d)) * 0.82;
+    if (a <= 0.02) discard;
+  }
+  out_color = encode_output(vec4(in_col.rgb, a));
 }
 )glsl";
 
@@ -440,12 +434,13 @@ layout(location = 0) out vec2 out_local;
 layout(location = 1) out vec2 out_size;
 layout(location = 2) out vec4 out_hdr;
 layout(location = 3) flat out uint out_state;
+layout(location = 4) flat out uint out_shape;
 void main() {
   uint cidx = vis_cards[gl_InstanceIndex];
   Card2D n = cards[cidx];
   vec2 corners[6] = vec2[6](vec2(0,0), vec2(1,0), vec2(0,1), vec2(1,0), vec2(1,1), vec2(0,1));
   vec2 uv = corners[gl_VertexIndex];
-  float pad = 1.5 / cam.zoom;
+  float pad = 5.0 / cam.zoom; // room outside the card for the selection halo
   vec2 lp = vec2(mix(-pad, n.w + pad, uv.x), mix(-pad, n.h + pad, uv.y));
   uint st = 0u;
   if (cidx == cam.selected_card || (n.flags & 4u) != 0u) st |= 1u;
@@ -455,6 +450,7 @@ void main() {
   if (cidx == cam.dragging_card) st |= 16u;
   gl_Position = vec4(world_to_ndc(n.x + lp.x, n.y + lp.y), card_surface_z(cidx), 1.0);
   out_local = lp; out_size = vec2(n.w, n.h); out_hdr = unpack_rgba(n.header_rgba); out_state = st;
+  out_shape = (n.flags >> 8u) & 15u;
 }
 )glsl";
 
@@ -463,49 +459,120 @@ layout(location = 0) in vec2 in_local;
 layout(location = 1) in vec2 in_size;
 layout(location = 2) in vec4 in_hdr;
 layout(location = 3) flat in uint in_state;
+layout(location = 4) flat in uint in_shape;
 layout(location = 0) out vec4 out_color;
+// Rounded box with its own radius per corner (y grows downward, so "top" is p.y < 0).
+float sd_box_corners(vec2 p, vec2 b, float r_tl, float r_tr, float r_br, float r_bl) {
+  float r = (p.y < 0.0) ? ((p.x > 0.0) ? r_tr : r_tl) : ((p.x > 0.0) ? r_br : r_bl);
+  vec2 q = abs(p) - b + vec2(r);
+  return min(max(q.x, q.y), 0.0) + length(max(q, vec2(0.0))) - r;
+}
+// Signed distance (world units) to a card's outline; see CardShape2D and the WGSL card_shape_sd.
+float card_shape_sd(vec2 lp, vec2 size, uint shape) {
+  vec2 hs = size * 0.5;
+  vec2 p = lp - hs;
+  if (shape == 1u) return sd_rounded_box(p, hs, min(14.0, hs.y));
+  if (shape == 2u) {
+    vec2 q = abs(p) - hs;
+    float d_box = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0);
+    return max(d_box, (q.x + q.y + 11.0) * 0.70710678);
+  }
+  if (shape == 3u) {
+    float d_box = sd_box_corners(p, hs, 5.0, 0.0, 0.0, 5.0);
+    float t = min(14.0, hs.x);
+    float k = t / max(hs.y, 1.0);
+    return max(d_box, (p.x - hs.x + k * abs(p.y)) / sqrt(1.0 + k * k));
+  }
+  if (shape == 4u) return sd_rounded_box(p, hs, 4.0);
+  if (shape == 5u) { float r = min(22.0, hs.y); return sd_box_corners(p, hs, r, 4.0, 4.0, r); }
+  if (shape == 6u) { float r = min(22.0, hs.y); return sd_box_corners(p, hs, 4.0, r, r, 4.0); }
+  if (shape == 7u) {
+    float body = sd_rounded_box(lp - vec2(hs.x, hs.y + 3.5), vec2(hs.x, max(hs.y - 3.5, 0.0)), 6.0);
+    float tab_w = min(72.0, size.x * 0.45);
+    float tab = sd_rounded_box(lp - vec2(tab_w * 0.5, 8.0), vec2(tab_w * 0.5, 8.0), 4.0);
+    return min(body, tab);
+  }
+  if (shape == 8u) {
+    float d_box = sd_rounded_box(p, hs, 3.0);
+    return max(d_box, ((p.x - hs.x) - (p.y + hs.y) + 14.0) * 0.70710678);
+  }
+  return sd_rounded_box(p, hs, 6.0);
+}
 void main() {
   bool is_sel = (in_state & 1u) != 0u;
   bool is_hov = (in_state & 2u) != 0u;
   bool has_slot = (in_state & 4u) != 0u;
   bool has_err = (in_state & 8u) != 0u;
   bool is_drag = (in_state & 16u) != 0u;
-  vec2 half_s = in_size * 0.5;
-  vec2 p = in_local - half_s;
+  vec2 lp = in_local;
+  vec3 accent = in_hdr.rgb;
+  vec3 base = vec3(0.146, 0.141, 0.158);
+  vec3 mint = vec3(0.37, 0.92, 0.80);
+  vec3 alarm = vec3(0.94, 0.33, 0.33);
+
+  float d_px = card_shape_sd(lp, in_size, in_shape) * cam.zoom;
+  float cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
+  // Halo outside the outline: selection (mint), dragging (brighter, wider) or error (red).
+  float halo_w = 0.0; vec3 halo_col = mint;
+  if (is_drag) halo_w = 4.0;
+  else if (is_sel) halo_w = 3.0;
+  else if (has_err) { halo_w = 2.0; halo_col = alarm; }
+  float halo = (halo_w > 0.0) ? (1.0 - smoothstep(halo_w - 0.7, halo_w + 0.5, d_px)) * smoothstep(-0.4, 0.6, d_px) : 0.0;
+  if (cov <= 0.02 && halo <= 0.02) discard;
+
   if (cam.lod_level == 1u) {
-    float d_px = sd_rounded_box(p, half_s, 6.0) * cam.zoom;
-    float cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
-    if (cov <= 0.12) discard;
-    vec3 col = mix(vec3(0.13, 0.14, 0.17), in_hdr.rgb, step(in_local.y, 32.0));
-    if (has_err) col = mix(col, vec3(0.94, 0.27, 0.27), smoothstep(-2.2, -0.3, d_px));
-    else if (is_sel) col = mix(col, vec3(1.0, 0.843, 0.0), smoothstep(-2.0, -0.3, d_px));
-    out_color = encode_output(vec4(col, cov * 0.98));
+    vec3 col = mix(base, accent, 0.32);
+    col = mix(col, halo_col, step(0.02, halo) * (1.0 - cov));
+    out_color = encode_output(vec4(col, max(cov, halo) * 0.98));
     return;
   }
-  float d_px = sd_rounded_box(p, half_s, 8.0) * cam.zoom;
-  float cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
-  if (cov <= 0.12) discard;
-  vec3 body_g = mix(vec3(0.118, 0.128, 0.154), vec3(0.095, 0.103, 0.126), clamp((in_local.y - 30.0) / max(in_size.y - 30.0, 1.0), 0.0, 1.0));
-  vec3 body = mix(body_g, in_hdr.rgb, exp(-max(in_local.y - 30.0, 0.0) * 0.09) * 0.085);
-  float hdr_edge = smoothstep(29.5, 30.5, in_local.y);
-  vec3 hdr = in_hdr.rgb * mix(1.12, 0.85, clamp(in_local.y / 30.0, 0.0, 1.0));
-  vec3 fill = mix(hdr, body, hdr_edge);
-  fill = mix(fill, vec3(1.0), (1.0 - smoothstep(0.5, 2.2, in_local.y * cam.zoom)) * (1.0 - hdr_edge) * 0.22);
-  fill = mix(fill, vec3(1.0), (1.0 - smoothstep(0.4, 1.2, abs(in_local.y - 30.0) * cam.zoom)) * 0.28);
-  if (has_slot) {
-    float vd = sd_rounded_box(in_local - vec2(in_size.x * 0.5, in_size.y - 20.0), vec2(in_size.x * 0.5 - 10.0, 10.0), 4.0) * cam.zoom;
-    float vf = 1.0 - smoothstep(-0.5, 0.5, vd);
-    float vb = vf * smoothstep(-1.7, -0.5, vd);
-    fill = mix(fill, has_err ? vec3(0.18, 0.06, 0.07) : vec3(0.075, 0.082, 0.10), vf);
-    fill = mix(fill, has_err ? vec3(0.94, 0.27, 0.27) : vec3(0.34, 0.36, 0.42), vb);
-    if (has_err) fill = mix(fill, vec3(0.94, 0.27, 0.27), (1.0 - smoothstep(0.0, 5.5, max(vd, 0.0))) * 0.35);
+
+  float in_title = 1.0 - smoothstep(29.5, 30.5, lp.y);
+  vec3 fill = base;
+  vec3 bc = mix(base * 1.5, accent, 0.45);
+  float bw = 1.0;
+  if (in_shape == 1u) {
+    fill = mix(mix(base, accent, 0.13), mix(base, accent, 0.24), in_title);
+  } else if (in_shape == 2u) {
+    fill = mix(base, mix(base, accent, 0.10), in_title);
+    fill = mix(fill, accent, 1.0 - smoothstep(2.6, 3.4, lp.y));
+  } else if (in_shape == 3u) {
+    fill = mix(mix(base, accent, 0.10), mix(base, accent, 0.30), in_title);
+  } else if (in_shape == 4u) {
+    fill = mix(base, mix(base, accent, 0.10), in_title);
+    float rule = min(abs(lp.x - 6.0), abs(lp.x - (in_size.x - 6.0))) * cam.zoom;
+    fill = mix(fill, accent, 1.0 - smoothstep(0.5, 1.3, rule));
+  } else if (in_shape == 5u || in_shape == 6u) {
+    fill = mix(base, mix(base, accent, 0.16), in_title);
+    bc = accent;
+    bw = 1.8;
+  } else if (in_shape == 7u) {
+    fill = mix(base, accent, 0.10);
+    float tab_w = min(72.0, in_size.x * 0.45);
+    fill = mix(fill, mix(base, accent, 0.55), step(lp.y, 7.0) * step(lp.x, tab_w));
+  } else if (in_shape == 8u) {
+    fill = mix(base, accent, 0.08);
+    fill = mix(fill, mix(base, accent, 0.40), step(in_size.x - 14.0, lp.x) * step(lp.y, 14.0));
+  } else {
+    fill = mix(base, mix(base, accent, 0.10), in_title);
+    fill = mix(fill, accent, 1.0 - smoothstep(3.6, 4.4, lp.x));
   }
-  float bw = 1.15; vec3 bc = vec3(0.33, 0.35, 0.40);
-  if (has_err && !is_sel) { bw = 2.1; bc = vec3(0.94, 0.27, 0.27); }
-  else if (is_drag) { bw = 2.5; bc = vec3(1.0, 0.92, 0.45); }
-  else if (is_sel) { bw = 2.4; bc = vec3(1.0, 0.843, 0.0); }
-  else if (is_hov) { bw = 1.8; bc = vec3(0.49, 0.83, 0.99); }
-  out_color = encode_output(vec4(mix(fill, bc, smoothstep(-bw - 0.6, -bw + 0.6, d_px)), cov * 0.98));
+  // Hairline under the title row
+  if (in_shape != 1u && in_shape != 3u) {
+    fill = mix(fill, vec3(1.0), (1.0 - smoothstep(0.3, 1.0, abs(lp.y - 30.0) * cam.zoom)) * 0.10 * step(5.0, lp.x));
+  }
+  if (has_slot) {
+    float vd = sd_rounded_box(lp - vec2(in_size.x * 0.5, in_size.y - 20.0), vec2(in_size.x * 0.5 - 12.0, 10.0), 3.0) * cam.zoom;
+    float vf = 1.0 - smoothstep(-0.5, 0.5, vd);
+    float vb = vf * smoothstep(-1.5, -0.5, vd);
+    fill = mix(fill, has_err ? vec3(0.20, 0.08, 0.08) : base * 0.55, vf);
+    fill = mix(fill, has_err ? alarm : mix(base, vec3(1.0), 0.16), vb);
+  }
+  if (has_err) { bc = alarm; bw = 1.8; }
+  else if (is_hov && !is_sel) { bc = mix(accent, vec3(1.0), 0.35); bw = max(bw, 1.5); }
+  vec3 card_col = mix(fill, bc, smoothstep(-bw - 0.5, -bw + 0.5, d_px));
+  float a = max(cov, halo);
+  out_color = encode_output(vec4(mix(halo_col, card_col, clamp(cov / max(a, 1e-4), 0.0, 1.0)), a * 0.98));
 }
 )glsl";
 
@@ -639,39 +706,25 @@ layout(location = 2) flat in uint in_flags;
 layout(location = 3) flat in uint in_state;
 layout(location = 0) out vec4 out_color;
 void main() {
-  bool is_right = (in_flags & 1u) != 0u;
-  bool is_chev = (in_flags & 2u) != 0u;
+  bool is_flow = (in_flags & 2u) != 0u;
   bool is_conn = (in_flags & 4u) != 0u;
   bool is_hov = (in_state & 1u) != 0u;
   bool is_snap = (in_state & 2u) != 0u;
-  float d_w;
-  if (is_chev) {
-    float sx = is_right ? in_lp.x : -in_lp.x;
-    float sy = abs(in_lp.y);
-    d_w = max(max(-sx - 4.5, sy - 4.5), ((sx - 1.75) + sy - 4.5) * 0.70710678);
-  } else {
-    d_w = length(in_lp) - 4.5;
-  }
+  // Flow (exec) pins are upright bars; data pins are rounded squares.
+  float d_w = is_flow ? sd_rounded_box(in_lp, vec2(2.6, 6.2), 2.4) : sd_rounded_box(in_lp, vec2(4.3, 4.3), 1.6);
   float d_px = d_w * cam.zoom;
   float cov = 1.0 - smoothstep(-0.6, 0.6, d_px);
-  float rcov = 0.0; vec3 rcol = vec3(0.49, 0.83, 0.99);
+  float rcov = 0.0; vec3 rcol = vec3(0.37, 0.92, 0.80);
   if (is_snap || is_hov) {
-    float rd = (length(in_lp) - (is_snap ? 8.8 : 7.8)) * cam.zoom;
-    float rw = is_snap ? 2.0 : 1.4;
-    rcov = (1.0 - smoothstep(rw - 0.6, rw + 0.6, abs(rd))) * (is_snap ? 1.0 : 0.75);
-    if (is_snap) rcol = vec3(0.29, 0.87, 0.50);
+    float rd = (d_w - (is_snap ? 3.4 : 2.6)) * cam.zoom;
+    float rw = is_snap ? 1.1 : 0.8;
+    rcov = (1.0 - smoothstep(rw - 0.5, rw + 0.5, abs(rd))) * (is_snap ? 1.0 : 0.8);
   }
   float ta = max(cov, rcov);
   if (ta <= 0.01) discard;
   vec3 col = in_col.rgb;
-  if (is_chev) {
-    if (is_conn) col = mix(in_col.rgb * 0.95, min(in_col.rgb * 1.15 + vec3(0.08), vec3(1.0)), smoothstep(-1.6, -0.3, d_px));
-    else col = mix(in_col.rgb, vec3(0.11, 0.125, 0.155), (1.0 - smoothstep(-2.0, -1.0, d_px)) * 0.88);
-  } else {
-    if (is_conn) col = mix(col, min(col * 1.35 + vec3(0.15), vec3(1.0)), smoothstep(-1.5, -0.3, d_px) * 0.55);
-    else col = mix(col, mix(vec3(0.10, 0.11, 0.14), col, 0.26), 1.0 - smoothstep(-2.1, -1.1, d_px));
-  }
-  if (is_hov || is_snap) col = min(col * 1.35 + vec3(0.18), vec3(1.0));
+  if (!is_conn) col = mix(col, mix(vec3(0.10, 0.098, 0.112), col, 0.18), 1.0 - smoothstep(-2.0, -1.1, d_px));
+  if (is_hov || is_snap) col = min(col * 1.2 + vec3(0.12), vec3(1.0));
   out_color = encode_output(vec4(mix(rcol, col, clamp(cov / max(ta, 1e-4), 0.0, 1.0)), ta));
 }
 )glsl";

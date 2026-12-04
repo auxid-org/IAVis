@@ -39,7 +39,8 @@ export namespace iavis
     f32 w;
     f32 h;
     u32 header_rgba;
-    u32 flags;        // bit 0: recessed value slot, bit 1: error border, bit 2: selected, bit 4 (16u): deleted/hidden
+    u32 flags;        // bit 0: recessed value slot, bit 1: error border, bit 2: selected, bit 4 (16u): deleted/hidden,
+                      // bits 8..11: CardShape2D
     u32 marker_start; // first index into Marker2D array
     u32 marker_count; // number of markers owned by this card
   };
@@ -52,13 +53,44 @@ export namespace iavis
   inline constexpr u32 CARD_FLAG_SELECTED = 1u << 2u;
   inline constexpr u32 CARD_FLAG_HIDDEN = 1u << 4u;
 
+  // A card's outline and how it shows its colour (header_rgba is the accent). Every shape stays
+  // inside the card's rectangle, so picking and culling do not depend on it. The title row is the
+  // top 30 world units.
+  enum class CardShape2D : u8
+  {
+    Panel = 0,      // rounded corners, accent spine down the left edge
+    Soft = 1,       // large radius, body tinted with the accent
+    Chamfer = 2,    // cut corners, accent rule along the top
+    Tag = 3,        // right end comes to a point, tinted body
+    Subroutine = 4, // accent rules just inside both side edges
+    RoundLeft = 5,  // left end fully rounded, accent outline
+    RoundRight = 6, // right end fully rounded, accent outline
+    Folder = 7,     // tab on the top left, in the accent
+    Note = 8,       // folded top right corner
+  };
+
+  inline constexpr u32 CARD_SHAPE_SHIFT = 8u;
+  inline constexpr u32 CARD_SHAPE_MASK = 0xFu << CARD_SHAPE_SHIFT;
+
+  // `flags` with its shape bits replaced by `shape`.
+  [[nodiscard]] constexpr auto with_card_shape(u32 flags, CardShape2D shape) noexcept -> u32
+  {
+    return (flags & ~CARD_SHAPE_MASK) | (static_cast<u32>(shape) << CARD_SHAPE_SHIFT);
+  }
+
+  [[nodiscard]] constexpr auto card_shape(u32 flags) noexcept -> CardShape2D
+  {
+    return static_cast<CardShape2D>((flags & CARD_SHAPE_MASK) >> CARD_SHAPE_SHIFT);
+  }
+
   // 16-byte GPU-aligned SDF marker primitive (circular dot or directional chevron).
   struct alignas(16) Marker2D
   {
     f32 world_x;
     f32 world_y;
     u32 rgba;
-    u32 marker_flags; // bit 0: right-facing, bit 1: chevron vs dot, bit 2: connected/lit, bits 3..31: owner card ID
+    u32 marker_flags; // bit 0: right-facing, bit 1: flow pin (upright bar) vs data pin (rounded square),
+                      // bit 2: connected/lit, bits 3..31: owner card ID
   };
   static_assert(sizeof(Marker2D) == 16);
 
@@ -88,7 +120,7 @@ export namespace iavis
     u32 rgba;
     u32 src_card;
     u32 dst_card;
-    u32 flags; // bit 0: highlighted, bit 1 (2u): deleted/hidden
+    u32 flags; // bit 0: highlighted, bit 1 (2u): deleted/hidden, bit 2 (4u): rail
   };
   static_assert(sizeof(Bezier2D) == 32);
 
@@ -96,6 +128,8 @@ export namespace iavis
   // Set it on the connectors of every CARD_FLAG_SELECTED card for a multi-selection.
   inline constexpr u32 BEZIER_FLAG_HIGHLIGHT = 1u << 0u;
   inline constexpr u32 BEZIER_FLAG_HIDDEN = 1u << 1u;
+  // Draws the connector as two thin rails instead of one line (used for control-flow wires).
+  inline constexpr u32 BEZIER_FLAG_RAIL = 1u << 2u;
 
   // Shape types supported by generic layered SDF Primitive2D.
   enum class ShapeKind2D : u8
