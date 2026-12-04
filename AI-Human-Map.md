@@ -8,9 +8,9 @@ This file records which parts of IAVis were written by people and which by AI, a
 
 | | Human | Claude Opus 5.5 | Gemini 4 Neon | All AI |
 | --- | --- | --- | --- | --- |
-| Whole repository, 15,152 lines | **18.8%** | 22.1% | 59.1% | **81.2%** |
+| Whole repository, 15,154 lines | **18.8%** | 22.1% | 59.1% | **81.2%** |
 | Library only, 11,719 lines | **15.6%** | 13.5% | 70.9% | **84.4%** |
-| AI commits | | 25 | 8 | 33 |
+| AI commits | | 26 | 8 | 34 |
 
 The first commit marked as AI is from 2026-11-24. Percentages are rounded and may not add up to exactly 100.
 
@@ -22,10 +22,10 @@ These numbers follow moved and copied lines back to their source. Without that, 
 | --- | --- | --- | --- | --- | --- |
 | Library | 11,719 | 1,831 (15.6%) | 1,584 (13.5%) | 8,304 (70.9%) | 0 of 23 |
 | Examples | 980 | 342 (34.9%) | 634 (64.7%) | 4 (0.4%) | 1 of 10 |
-| Build files and presets | 518 | 302 (58.3%) | 89 (17.2%) | 127 (24.5%) | 5 of 13 |
+| Build files and presets | 520 | 302 (58.1%) | 91 (17.5%) | 127 (24.4%) | 5 of 13 |
 | CI, tools and config | 1,561 | 237 (15.2%) | 889 (57.0%) | 435 (27.9%) | 6 of 17 |
 | README and docs | 374 | 136 (36.4%) | 158 (42.2%) | 80 (21.4%) | 2 of 5 |
-| **Total** | 15,152 | 2,848 (18.8%) | 3,354 (22.1%) | 8,950 (59.1%) | 14 of 68 |
+| **Total** | 15,154 | 2,848 (18.8%) | 3,356 (22.1%) | 8,950 (59.1%) | 14 of 68 |
 
 ## Files with AI-written lines
 
@@ -77,7 +77,7 @@ Each count is the number of lines that survive today. The few human lines in fil
 | [cmake/find_deps.cmake](cmake/find_deps.cmake) | 43 | 18 (42%) | 7 | 18 |
 | [examples/CMakeLists.txt](examples/CMakeLists.txt) | 14 | 4 (29%) | 10 | 0 |
 | [examples/webgpu-canvas2d/CMakeLists.txt](examples/webgpu-canvas2d/CMakeLists.txt) | 30 | 0 (0%) | 30 | 0 |
-| [examples/webgpu-cube/CMakeLists.txt](examples/webgpu-cube/CMakeLists.txt) | 29 | 0 (0%) | 29 | 0 |
+| [examples/webgpu-cube/CMakeLists.txt](examples/webgpu-cube/CMakeLists.txt) | 31 | 0 (0%) | 31 | 0 |
 | [src/CMakeLists.txt](src/CMakeLists.txt) | 103 | 31 (30%) | 7 | 65 |
 | [tests/CMakeLists.txt](tests/CMakeLists.txt) | 16 | 0 (0%) | 1 | 15 |
 
@@ -128,6 +128,7 @@ Commits that only change this file are left out.
 
 | Commit | Date | Model | Author | Subject |
 | --- | --- | --- | --- | --- |
+| `2f09156` | 2026-12-04 | Claude Opus 5.5 | Claude | [FIX]: Build The WebGPU Cube With Canvas2D Off |
 | `3ef36a8` | 2026-12-01 | Claude Opus 5.5 | Claude | [DEPS]: Pin IAGHI To The depth_texture Merge (auxid-org/IAGHI#5) |
 | `d233ddc` | 2026-12-01 | Claude Opus 5.5 | Claude | [DEPS]: Pin IAGHI To The depth_texture Branch (auxid-org/IAGHI#5) |
 | `7e76b38` | 2026-12-01 | Claude Opus 5.5 | Claude | [DOCS]: Document The WebGPU 3D Renderer And Cube Sample |

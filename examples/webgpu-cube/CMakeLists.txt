@@ -7,7 +7,9 @@ set_target_properties(iavis-webgpu-cube PROPERTIES
     SUFFIX ".mjs"
 )
 
-target_link_libraries(iavis-webgpu-cube PRIVATE IAVis glm::glm)
+# main.cpp includes <webgpu/webgpu.h> itself, so it links IAGHI, which carries the emdawnwebgpu port
+# flags. IAVis links IAGHI privately and would only pass them on through IAVisCanvas2D.
+target_link_libraries(iavis-webgpu-cube PRIVATE IAVis IAGHI glm::glm)
 
 target_link_options(iavis-webgpu-cube PRIVATE
     -sMODULARIZE=1
