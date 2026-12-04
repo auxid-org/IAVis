@@ -48,6 +48,7 @@ namespace
       add_test("move_card_drags_markers_and_connector_ends", [this] { return test_move(); });
       add_test("hide_restore_cards_and_connectors", [this] { return test_hide_restore(); });
       add_test("selection_flags_and_highlight", [this] { return test_selection(); });
+      add_test("card_shape_and_rail_bits_survive_edits", [this] { return test_shape_bits(); });
       add_test("pick_card_marker_connector", [this] { return test_pick(); });
       add_test("live_index_pending_items_and_policy", [this] { return test_live_index(); });
       add_test("text_run_cache_reuses_and_relays", [this] { return test_text_cache(); });
@@ -115,6 +116,37 @@ namespace
       return check(s.is_connector_live(0u) && s.is_connector_live(1u), "connectors back") &&
              check((s.markers[1].marker_flags & MARKER_FLAG_CONNECTED) != 0u, "marker relit") &&
              check_eq(s.pick_card(250.0f, 30.0f), 1u, "restored card pickable");
+    }
+
+    auto test_shape_bits() -> bool
+    {
+      for (u32 k = 0u; k <= 8u; ++k)
+      {
+        const auto shape = static_cast<CardShape2D>(k);
+        const u32 others = CARD_FLAG_RECESSED_SLOT | CARD_FLAG_ERROR | CARD_FLAG_HIDDEN;
+        const u32 f = with_card_shape(others, shape);
+        if (!check(card_shape(f) == shape, "shape round trip") ||
+            !check_eq(f & ~CARD_SHAPE_MASK, others, "other bits kept"))
+          return false;
+      }
+      if (!check(card_shape(with_card_shape(with_card_shape(0u, CardShape2D::Note), CardShape2D::Tag)) == CardShape2D::Tag,
+                 "replacing a shape"))
+        return false;
+
+      Scene2D s;
+      make_row(s);
+      s.cards[1].flags = with_card_shape(s.cards[1].flags, CardShape2D::Chamfer);
+      s.beziers[0].flags |= BEZIER_FLAG_RAIL;
+      Vec<u32> took;
+      s.hide_card(1u, &took);
+      s.restore_card(1u);
+      for (u32 b : took)
+        s.restore_connector(b);
+      s.select_only(1u);
+      s.toggle_selected(1u);
+      return check(card_shape(s.cards[1].flags) == CardShape2D::Chamfer, "shape survives hide, restore and selection") &&
+             check((s.beziers[0].flags & BEZIER_FLAG_RAIL) != 0u, "rail survives hide, restore and highlight") &&
+             check(card_shape(s.cards[0].flags) == CardShape2D::Panel, "default shape is Panel");
     }
 
     auto test_selection() -> bool
