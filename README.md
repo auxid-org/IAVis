@@ -268,7 +268,7 @@ The 3D examples use SDL3, which needs the [usual X11 and Wayland packages](https
 
 ## Who wrote what
 
-[AI-Human-Map.md](AI-Human-Map.md) records which parts of IAVis were written by people and which by AI, with the model named for each part. Run `python3 tools/authorship_map.py` when you change the code. CI checks it.
+[AI-Human-Map.md](AI-Human-Map.md) records how much of the code in each area of IAVis was written by AI and how much by IASoft engineers. Run `python3 tools/authorship_map.py` when you change the code. CI checks it.
 
 ## License
 
