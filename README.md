@@ -264,11 +264,7 @@ cmake --build --preset IAVis-wasm32-emscripten --config Release
 
 The 3D examples use SDL3, which needs the [usual X11 and Wayland packages](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) on Linux. Wayland surfaces aren't supported yet, so on a Wayland desktop run them through XWayland with `SDL_VIDEODRIVER=x11`.
 
-[CI](.github/workflows/ci.yaml) runs on every push and pull request to `main`. It builds all targets, tests, and examples with Clang on Linux x64 and MSVC on Windows x64, both at C++20 and C++23, and checks `AI-Human-Map.md`. [CMakePresets.json](CMakePresets.json) has presets for additional targets including macOS ARM64 and Emscripten WebAssembly.
-
-## Who wrote what
-
-[AI-Human-Map.md](AI-Human-Map.md) records how much of the code in each area of IAVis was written by AI and how much by IASoft engineers. Run `python3 tools/authorship_map.py` when you change the code. CI checks it.
+[CI](.github/workflows/ci.yaml) runs on every push and pull request to `main`. It builds all targets, tests, and examples with Clang on Linux x64 and MSVC on Windows x64, both at C++20 and C++23. [CMakePresets.json](CMakePresets.json) has presets for additional targets including macOS ARM64 and Emscripten WebAssembly.
 
 ## License
 
