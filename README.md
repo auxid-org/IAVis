@@ -14,17 +14,19 @@
 
 IAVis is a modular C++20 library for real-time **3D** and **high-scale 2D** visualization built on [Auxid](https://github.com/auxid-org/libauxid) and [IAGHI](https://github.com/auxid-org/iaghi). It supports **Vulkan 1.3** on desktop (Linux / Windows) and **WebGPU** in the browser (via Emscripten), plus a zero-GPU CPU core library for spatial indexing and SDF text batching.
 
-## Targets & Modules
+## Use of AI in IAVis
 
-IAVis is split into three CMake targets so you only pull the dependencies your platform and application need:
+IAVis is built on [Auxid](https://github.com/auxid-org/libauxid), IASoft's effort to build a platform that lets AI agents write safer and more stable code. **Human engineers make the design and architectural decisions and direct the agents that write the actual code.** As our [AI-Human Map](AI-Human-Map.md) shows, **most of IAVis was written this way: by agents, led by IASoft engineers.**
 
-| CMake Target (Alias) | C++20 Modules | Dependencies | Platforms | What it provides |
-| --- | --- | --- | --- | --- |
-| `IAVisCore` (`IAVis::Core`) | `iavis.spatial`, `iavis.text` | `libauxid` | Linux, Windows, macOS, WASM | Precision `f64` `Camera2D`, `Aabb2D`, cubic Bézier geometry, Morton-ordered `FlatBvh` (`O(N)` radix build, `O(log N)` refit & frustum/hit-test queries, LOD 2 cluster emission), embedded `R8` SDF font atlas, `measure_text`, `emit_text` |
-| `IAVisCanvas2D` (`IAVis::Canvas2D`) | `iavis.canvas2d` | `IAVisCore`, `IAGHI` | Linux/Windows (Vulkan GLSL 450), WebAssembly (WebGPU WGSL) | GPU-driven million-element 2D canvas with compute frustum culling, 16 KB incremental buffer patching, `D32Sfloat` Z-ordering, generic SDF `Primitive2D` shapes, optimized `Card2D` / `Marker2D` / `Bezier2D` / `Cluster2D` / `GlyphQuad` / `OverlayWire2D` pipelines, `CardShape2D` card outlines, and a multi-scale dot grid |
-| `IAVis` (`IAVis::IAVis`) | `iavis`, `iavis.definitions` | `IAVisCore`, `IAVisCanvas2D`, `IAGHI`, `glm` | Linux, Windows (Vulkan 1.3), WebAssembly (WebGPU WGSL) | Real-time 3D scene renderer with meshes, textures, Blinn-Phong lighting, shadow mapping, instancing, and off-screen readback |
+We're watching with curiosity how AI is shaping our industry. It's already a core part of software engineering, and we seem to be heading towards a future where agents write most production code.
 
-## Quick start (3D Vulkan)
+## Status
+
+IAVis has no stable API yet, so pin a commit. On macOS, only the core library is built and tested. Wayland surfaces aren't supported yet.
+
+## Quick start
+
+### 3D with Vulkan
 
 You need CMake 3.28 or newer, Clang or MSVC, the Vulkan headers, and a GPU with Vulkan 1.3.
 
@@ -129,7 +131,7 @@ auto main(int, char **) -> int
 
 SDL3 isn't required. The callback only has to return a `VkSurfaceKHR`, so GLFW and others work too. Without a callback, IAVis renders off-screen and `copy_backbuffer_to_cpu` reads the image back. In the browser (WebGPU), return a `WGPUSurface` from the callback and call `iavis::create_context_async(info, callback)` instead of `create_context`, because device creation is asynchronous.
 
-## Quick start (2D Canvas / WebAssembly + WebGPU)
+### 2D canvas, with Vulkan or WebGPU
 
 On Emscripten, `IAVis_BUILD_3D` defaults to `OFF` when IAVis is a subproject. For a 2D-only desktop tool, disable the 3D target so `glm` and `SDL` are not fetched:
 
@@ -184,6 +186,16 @@ IAVis and everything linked into it use Auxid's compile flags: no exceptions and
 
 ## What's in it
 
+### Targets and modules
+
+IAVis is split into three CMake targets so you only pull the dependencies your platform and application need:
+
+| CMake Target (Alias) | C++20 Modules | Dependencies | Platforms | What it provides |
+| --- | --- | --- | --- | --- |
+| `IAVisCore` (`IAVis::Core`) | `iavis.spatial`, `iavis.text` | `libauxid` | Linux, Windows, macOS, WASM | Precision `f64` `Camera2D`, `Aabb2D`, cubic Bézier geometry, Morton-ordered `FlatBvh` (`O(N)` radix build, `O(log N)` refit & frustum/hit-test queries, LOD 2 cluster emission), embedded `R8` SDF font atlas, `measure_text`, `emit_text` |
+| `IAVisCanvas2D` (`IAVis::Canvas2D`) | `iavis.canvas2d` | `IAVisCore`, `IAGHI` | Linux/Windows (Vulkan GLSL 450), WebAssembly (WebGPU WGSL) | GPU-driven million-element 2D canvas with compute frustum culling, 16 KB incremental buffer patching, `D32Sfloat` Z-ordering, generic SDF `Primitive2D` shapes, optimized `Card2D` / `Marker2D` / `Bezier2D` / `Cluster2D` / `GlyphQuad` / `OverlayWire2D` pipelines, `CardShape2D` card outlines, and a multi-scale dot grid |
+| `IAVis` (`IAVis::IAVis`) | `iavis`, `iavis.definitions` | `IAVisCore`, `IAVisCanvas2D`, `IAGHI`, `glm` | Linux, Windows (Vulkan 1.3), WebAssembly (WebGPU WGSL) | Real-time 3D scene renderer with meshes, textures, Blinn-Phong lighting, shadow mapping, instancing, and off-screen readback |
+
 ### 3D Renderer (`import iavis;`)
 - **Backends and async setup.** Runs on Vulkan 1.3 (GLSL 450) and WebGPU on Emscripten (WGSL). Use `iavis::create_context_async(info, callback)` in the browser, where WebGPU device creation is asynchronous.
 - **WebGPU limits.** Core WebGPU has no bindless texture arrays or combined image samplers. Each diffuse texture uses its own bind group (draws batch by geometry, then texture), and the shadow map is read as a depth texture with `textureLoad` (requiring IAGHI with `BindingLayoutEntry::depth_texture`).
@@ -225,9 +237,9 @@ python3 examples/serve.py out/build/IAVis-wasm32-emscripten/bin/Release
 
 Then open `http://localhost:8000/iavis-webgpu-canvas2d.html` or `http://localhost:8000/iavis-webgpu-cube.html` in a browser with WebGPU.
 
-## Building & Testing
+## Building and testing
 
-### CMake Options
+### CMake options
 
 | Option | Default (Desktop) | Default (Emscripten) | Description |
 | --- | --- | --- | --- |
@@ -247,7 +259,7 @@ cmake --build --preset IAVis-x64-linux --config Release
 ctest --preset IAVis-x64-linux
 ```
 
-### macOS ARM64 (`IAVisCore` + Unit Tests)
+### macOS ARM64 (`IAVisCore` and unit tests)
 
 ```bash
 cmake --preset IAVis-arm64-darwin
@@ -266,10 +278,14 @@ The 3D examples use SDL3, which needs the [usual X11 and Wayland packages](https
 
 [CI](.github/workflows/ci.yaml) runs on every push and pull request to `main`. It builds all targets, tests, and examples with Clang on Linux x64 and MSVC on Windows x64, both at C++20 and C++23. [CMakePresets.json](CMakePresets.json) has presets for additional targets including macOS ARM64 and Emscripten WebAssembly.
 
-## License
+After changing code, commit it and run `python3 tools/authorship_map.py` to update the [AI-Human Map](AI-Human-Map.md). CI checks that it is up to date.
 
-Copyright © 2026 IASoft (PVT) LTD. Licensed under the [Apache License, Version 2.0](LICENSE).
+## Dependencies
 
 IAVis downloads IAGHI and [GLM](https://github.com/g-truc/glm) (for 3D) at configure time, plus [SDL](https://github.com/libsdl-org/SDL) for the 3D examples. Each has its own license. The rock texture in `examples/res` is [Rock063](https://ambientcg.com/view?id=Rock063) from ambientCG.
 
 The embedded SDF font atlas (`src/hpp/iavis_font_atlas.hpp`) is generated from [Source Sans Pro](https://github.com/adobe-fonts/source-sans) Regular by Adobe, under the SIL Open Font License 1.1. The licence is in [src/hpp/iavis_font_atlas.LICENSE.txt](src/hpp/iavis_font_atlas.LICENSE.txt). To regenerate the atlas, run `tools/gen_sdf_atlas.cpp` (macOS) on a font file whose licence allows redistribution; never on a font that ships with the operating system.
+
+## License
+
+Copyright © 2026 IASoft (PVT) LTD. Licensed under the [Apache License, Version 2.0](LICENSE).
