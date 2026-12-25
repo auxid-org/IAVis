@@ -29,7 +29,7 @@ include(FetchContent)
 
 FetchContent_Declare(
   IAVis
-  GIT_REPOSITORY https://github.com/IASoft-PVT-LTD/IAVis.git
+  GIT_REPOSITORY https://github.com/auxid-org/iavis.git
   GIT_TAG        main  # pin a commit
 )
 FetchContent_Declare(

@@ -12,7 +12,7 @@
   </p>
 </div>
 
-IAVis is a modular C++20 library for real-time **3D** and **high-scale 2D** visualization built on [Auxid](https://github.com/auxid-org/LibAuxid) and [IAGHI](https://github.com/auxid-org/IAGHI). It supports **Vulkan 1.3** on desktop (Linux / Windows) and **WebGPU** in the browser (via Emscripten), plus a zero-GPU CPU core library for spatial indexing and SDF text batching.
+IAVis is a modular C++20 library for real-time **3D** and **high-scale 2D** visualization built on [Auxid](https://github.com/auxid-org/libauxid) and [IAGHI](https://github.com/auxid-org/iaghi). It supports **Vulkan 1.3** on desktop (Linux / Windows) and **WebGPU** in the browser (via Emscripten), plus a zero-GPU CPU core library for spatial indexing and SDF text batching.
 
 ## Targets & Modules
 
@@ -36,7 +36,7 @@ include(FetchContent)
 
 FetchContent_Declare(
   IAVis
-  GIT_REPOSITORY https://github.com/auxid-org/IAVis.git
+  GIT_REPOSITORY https://github.com/auxid-org/iavis.git
   GIT_TAG        main  # pin a commit
 )
 FetchContent_Declare(
@@ -240,8 +240,8 @@ Then open `http://localhost:8000/iavis-webgpu-canvas2d.html` or `http://localhos
 ### Desktop (Linux / Windows)
 
 ```bash
-git clone --recursive https://github.com/auxid-org/IAVis.git
-cd IAVis
+git clone --recursive https://github.com/auxid-org/iavis.git
+cd iavis
 cmake --preset IAVis-x64-linux
 cmake --build --preset IAVis-x64-linux --config Release
 ctest --preset IAVis-x64-linux

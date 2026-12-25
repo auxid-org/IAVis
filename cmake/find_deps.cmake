@@ -4,7 +4,7 @@ if (IAVis_BUILD_3D OR IAVis_BUILD_CANVAS2D)
     if (NOT TARGET IAGHI)
         FetchContent_Declare(
                 IAGHI
-                GIT_REPOSITORY https://github.com/IASoft-PVT-LTD/IAGHI.git
+                GIT_REPOSITORY https://github.com/auxid-org/iaghi.git
                 GIT_TAG        961708e8a9efdec5d653f0418dac5055e11a8d52
                 OVERRIDE_FIND_PACKAGE
         )
