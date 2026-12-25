@@ -16,12 +16,10 @@ module;
 
 #include <auxid/macros.hpp>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-
 module iavis;
 
 import auxid;
+import iamath;
 import iavis.internal;
 
 namespace iavis
@@ -31,8 +29,8 @@ namespace iavis
     EntityData result;
     result.geometry_data = &scene->geometries[static_cast<usize>(geometry)];
     result.material = material;
-    result.transform_matrix = glm::mat4(1.0f);
-    result.normal_matrix = glm::mat3(1.0f);
+    result.transform_matrix = iamath::mat4();
+    result.normal_matrix = iamath::mat3();
 
     u32 index;
     if (!scene->free_entities.empty())
@@ -64,10 +62,11 @@ namespace iavis
     }
   }
 
-  auto set_entity_transform(Scene &scene, Entity entity, const glm::mat4 &transform_matrix) -> void
+  // An entity that is flattened to nothing has no normals. It is not seen either, so any will do.
+  auto set_entity_transform(Scene &scene, Entity entity, const iamath::mat4 &transform_matrix) -> void
   {
     const auto index = static_cast<usize>(entity);
     scene->entities[index].transform_matrix = transform_matrix;
-    scene->entities[index].normal_matrix = glm::transpose(glm::inverse(glm::mat3(transform_matrix)));
+    scene->entities[index].normal_matrix = iamath::normal_matrix(transform_matrix).value_or(iamath::mat3{});
   }
 } // namespace iavis

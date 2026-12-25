@@ -17,13 +17,10 @@ module;
 
 #include <cstring>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
-
 export module iavis.internal;
 
 import auxid;
+import iamath;
 export import iaghi;
 export import iaghi.utils;
 import iavis.definitions;
@@ -57,13 +54,13 @@ export namespace iavis
 
   struct LightData
   {
-    glm::vec3 position;
+    iamath::vec3 position;
     f32 _pad0;
-    glm::vec3 ambient;
+    iamath::vec3 ambient;
     f32 _pad1;
-    glm::vec3 diffuse;
+    iamath::vec3 diffuse;
     f32 _pad2;
-    glm::vec3 specular;
+    iamath::vec3 specular;
     f32 _pad3;
   };
 
@@ -71,37 +68,37 @@ export namespace iavis
   {
     const GeometryData *geometry_data{nullptr};
     Material material;
-    glm::mat4 transform_matrix{1.0f};
-    glm::mat3 normal_matrix{1.0f};
+    iamath::mat4 transform_matrix;
+    iamath::mat3 normal_matrix;
   };
 
   struct InstanceData
   {
-    glm::mat4 model_matrix;
-    glm::vec4 normal_matrix_col0;
-    glm::vec4 normal_matrix_col1;
-    glm::vec4 normal_matrix_col2;
+    iamath::mat4 model_matrix;
+    iamath::vec4 normal_matrix_col0;
+    iamath::vec4 normal_matrix_col1;
+    iamath::vec4 normal_matrix_col2;
     u32 material_index;
     u32 _pad0[3];
   };
 
   struct MainPassPushConstantData
   {
-    glm::mat4 model_matrix;
-    glm::vec3 normal_matrix_col0;
+    iamath::mat4 model_matrix;
+    iamath::vec3 normal_matrix_col0;
     f32 _pad0;
-    glm::vec3 normal_matrix_col1;
+    iamath::vec3 normal_matrix_col1;
     f32 _pad1;
-    glm::vec3 normal_matrix_col2;
+    iamath::vec3 normal_matrix_col2;
     f32 _pad2;
     u32 material_index;
   };
 
   struct PerFrameUBO
   {
-    glm::mat4 view;
-    glm::mat4 projection;
-    glm::mat4 light_space_matrix;
+    iamath::mat4 view;
+    iamath::mat4 projection;
+    iamath::mat4 light_space_matrix;
     LightData lights[4];
     u32 light_count;
     u32 shadow_mapping_enabled;
@@ -249,7 +246,7 @@ export namespace iavis
 
     for (const auto &image : scene->textures)
     {
-      if (image == ghi::utils::get_default_image())
+      if (image == ghi::utils::get_default_image(scene->context->device))
         continue;
 
       const ghi::Image images[] = {image};

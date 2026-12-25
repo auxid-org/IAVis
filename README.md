@@ -4,7 +4,7 @@
 
   <img src="https://img.shields.io/badge/license-Apache_2.0-darkblue.svg" alt="License"/>
   <img src="https://img.shields.io/badge/standard-C%2B%2B20-darkred.svg" alt="C++ Standard"/>
-  <img src="https://img.shields.io/badge/compiler-MSVC | Clang | Emscripten-darkgreen.svg" alt="Compiler"/>
+  <img src="https://img.shields.io/badge/compiler-Clang | Emscripten-darkgreen.svg" alt="Compiler"/>
   <img src="https://img.shields.io/badge/platforms-Linux | Windows | macOS | WASM-darkslateblue.svg" alt="Platforms"/>
 
   <p style="padding-top: 0.2rem;">
@@ -28,7 +28,7 @@ IAVis has no stable API yet, so pin a commit. On macOS, only the core library is
 
 ### 3D with Vulkan
 
-You need CMake 3.28 or newer, Clang or MSVC, the Vulkan headers, and a GPU with Vulkan 1.3.
+You need CMake 3.28 or newer, Clang 21 or newer, the Vulkan headers, and a GPU with Vulkan 1.3.
 
 ```cmake
 cmake_minimum_required(VERSION 3.28)
@@ -52,7 +52,7 @@ auxid_setup_project()
 
 add_executable(my_app main.cpp)
 set_target_properties(my_app PROPERTIES CXX_SCAN_FOR_MODULES ON)
-target_link_libraries(my_app PRIVATE IAVis::IAVis glm::glm SDL3::SDL3)
+target_link_libraries(my_app PRIVATE IAVis::IAVis iamath SDL3::SDL3)
 ```
 
 `main.cpp`, a rotating cube in an SDL3 window:
@@ -62,15 +62,15 @@ target_link_libraries(my_app PRIVATE IAVis::IAVis glm::glm SDL3::SDL3)
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 
 #include <utility>
 
 import auxid;
+import iamath;
 import iavis;
 
 using namespace au;
+using namespace iamath;
 
 auto run(SDL_Window *window) -> Result<void>
 {
@@ -91,8 +91,9 @@ auto run(SDL_Window *window) -> Result<void>
   AU_TRY_VAR(scene, iavis::create_scene(context));
 
   iavis::set_background_color(context, {0.1f, 0.2f, 0.3f});
-  iavis::set_projection_matrix(context, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
-  iavis::set_view_matrix(context, glm::lookAt(glm::vec3(0, 0, 3), glm::vec3(0, 0, 0), glm::vec3(0, 1, 0)));
+  iavis::set_projection_matrix(context, perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f,
+                                                      DepthRange::ZeroToOne).value_or(mat4{}));
+  iavis::set_view_matrix(context, look_at(vec3(0, 0, 3), vec3(0, 0, 0), vec3(0, 1, 0)).value_or(mat4{}));
   iavis::set_light_count(context, 0);
 
   const auto cube = iavis::get_cube_geometry(scene);
@@ -106,7 +107,8 @@ auto run(SDL_Window *window) -> Result<void>
         running = false;
 
     const f32 seconds = static_cast<f32>(SDL_GetTicks()) / 1000.0f;
-    iavis::set_entity_transform(scene, entity, glm::rotate(glm::mat4(1.0f), seconds, glm::vec3(0.5f, 1.0f, 0.0f)));
+    const auto turn = rotation_around(vec3(0.5f, 1.0f, 0.0f), Angle::from_radians(seconds));
+    iavis::set_entity_transform(scene, entity, to_mat4(turn.value_or(quat{})));
     iavis::render_scene(scene);
   }
   return {};
@@ -133,7 +135,7 @@ SDL3 isn't required. The callback only has to return a `VkSurfaceKHR`, so GLFW a
 
 ### 2D canvas, with Vulkan or WebGPU
 
-On Emscripten, `IAVis_BUILD_3D` defaults to `OFF` when IAVis is a subproject. For a 2D-only desktop tool, disable the 3D target so `glm` and `SDL` are not fetched:
+On Emscripten, `IAVis_BUILD_3D` defaults to `OFF` when IAVis is a subproject. For a 2D-only desktop tool, disable the 3D target so `iamath` and `SDL` are not fetched:
 
 ```cmake
 set(IAVis_BUILD_3D OFF CACHE BOOL "" FORCE)
@@ -148,6 +150,7 @@ target_link_libraries(my_2d_app PRIVATE IAVis::Canvas2D)
 
 ```cpp
 import auxid;
+import iamath;
 import iavis.canvas2d;
 
 // 1. Initialize asynchronously (WebGPU) or synchronously (Vulkan)
@@ -194,7 +197,7 @@ IAVis is split into three CMake targets so you only pull the dependencies your p
 | --- | --- | --- | --- | --- |
 | `IAVisCore` (`IAVis::Core`) | `iavis.spatial`, `iavis.text` | `libauxid` | Linux, Windows, macOS, WASM | Precision `f64` `Camera2D`, `Aabb2D`, cubic Bézier geometry, Morton-ordered `FlatBvh` (`O(N)` radix build, `O(log N)` refit & frustum/hit-test queries, LOD 2 cluster emission), embedded `R8` SDF font atlas, `measure_text`, `emit_text` |
 | `IAVisCanvas2D` (`IAVis::Canvas2D`) | `iavis.canvas2d` | `IAVisCore`, `IAGHI` | Linux/Windows (Vulkan GLSL 450), WebAssembly (WebGPU WGSL) | GPU-driven million-element 2D canvas with compute frustum culling, 16 KB incremental buffer patching, `D32Sfloat` Z-ordering, generic SDF `Primitive2D` shapes, optimized `Card2D` / `Marker2D` / `Bezier2D` / `Cluster2D` / `GlyphQuad` / `OverlayWire2D` pipelines, `CardShape2D` card outlines, and a multi-scale dot grid |
-| `IAVis` (`IAVis::IAVis`) | `iavis`, `iavis.definitions` | `IAVisCore`, `IAVisCanvas2D`, `IAGHI`, `glm` | Linux, Windows (Vulkan 1.3), WebAssembly (WebGPU WGSL) | Real-time 3D scene renderer with meshes, textures, Blinn-Phong lighting, shadow mapping, instancing, and off-screen readback |
+| `IAVis` (`IAVis::IAVis`) | `iavis`, `iavis.definitions` | `IAVisCore`, `IAVisCanvas2D`, `IAGHI`, `iamath` | Linux, Windows (Vulkan 1.3), WebAssembly (WebGPU WGSL) | Real-time 3D scene renderer with meshes, textures, Blinn-Phong lighting, shadow mapping, instancing, and off-screen readback |
 
 ### 3D Renderer (`import iavis;`)
 - **Backends and async setup.** Runs on Vulkan 1.3 (GLSL 450) and WebGPU on Emscripten (WGSL). Use `iavis::create_context_async(info, callback)` in the browser, where WebGPU device creation is asynchronous.
@@ -276,13 +279,13 @@ cmake --build --preset IAVis-wasm32-emscripten --config Release
 
 The 3D examples use SDL3, which needs the [usual X11 and Wayland packages](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) on Linux. Wayland surfaces aren't supported yet, so on a Wayland desktop run them through XWayland with `SDL_VIDEODRIVER=x11`.
 
-[CI](.github/workflows/ci.yaml) runs on every push and pull request to `main`. It builds all targets, tests, and examples with Clang on Linux x64 and MSVC on Windows x64, both at C++20 and C++23. [CMakePresets.json](CMakePresets.json) has presets for additional targets including macOS ARM64 and Emscripten WebAssembly.
+[CI](.github/workflows/ci.yaml) runs on every push and pull request to `main`. It builds all targets, tests, and examples with Clang 21 and 23 on Linux x64, the newest Clang on Windows x64, and Emscripten WebAssembly. On Linux it also draws small scenes with a Vulkan driver that runs on the CPU, and checks the pictures. [CMakePresets.json](CMakePresets.json) has presets for additional targets including macOS ARM64 and Emscripten WebAssembly.
 
 After changing code, commit it and run `python3 tools/authorship_map.py` to update the [AI-Human Map](AI-Human-Map.md). CI checks that it is up to date.
 
 ## Dependencies
 
-IAVis downloads IAGHI and [GLM](https://github.com/g-truc/glm) (for 3D) at configure time, plus [SDL](https://github.com/libsdl-org/SDL) for the 3D examples. Each has its own license. The rock texture in `examples/res` is [Rock063](https://ambientcg.com/view?id=Rock063) from ambientCG.
+IAVis downloads IAGHI and [iamath](https://github.com/auxid-org/iamath) (for 3D) at configure time, plus [SDL](https://github.com/libsdl-org/SDL) for the 3D examples. Each has its own license. The rock texture in `examples/res` is [Rock063](https://ambientcg.com/view?id=Rock063) from ambientCG.
 
 The embedded SDF font atlas (`src/hpp/iavis_font_atlas.hpp`) is generated from [Source Sans Pro](https://github.com/adobe-fonts/source-sans) Regular by Adobe, under the SIL Open Font License 1.1. The licence is in [src/hpp/iavis_font_atlas.LICENSE.txt](src/hpp/iavis_font_atlas.LICENSE.txt). To regenerate the atlas, run `tools/gen_sdf_atlas.cpp` (macOS) on a font file whose licence allows redistribution; never on a font that ships with the operating system.
 

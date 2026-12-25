@@ -572,64 +572,60 @@ namespace iavis
         return pipe_res;
       };
 
-      AU_TRY(m_reset_indirect_pipe, make_compute("reset_indirect"));
-      AU_TRY(m_cull_cards_pipe, make_compute("cull_cards"));
-      AU_TRY(m_cull_beziers_pipe, make_compute("cull_beziers"));
-      AU_TRY(m_cull_prims_pipe, make_compute("cull_prims"));
-      AU_TRY(m_clamp_indirect_pipe, make_compute("clamp_indirect"));
+      m_reset_indirect_pipe = AU_TRY(make_compute("reset_indirect"));
+      m_cull_cards_pipe = AU_TRY(make_compute("cull_cards"));
+      m_cull_beziers_pipe = AU_TRY(make_compute("cull_beziers"));
+      m_cull_prims_pipe = AU_TRY(make_compute("cull_prims"));
+      m_clamp_indirect_pipe = AU_TRY(make_compute("clamp_indirect"));
     }
 
-    AU_TRY(m_grid_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::GRID_WGSL, "vs_grid", "fs_grid",
+    m_grid_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::GRID_WGSL, "vs_grid", "fs_grid",
                                                    m_grid_layout, ghi::EBlendMode::Opaque, false));
-    AU_TRY(m_cluster_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::CLUSTER_WGSL, "vs_cluster", "fs_cluster",
+    m_cluster_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::CLUSTER_WGSL, "vs_cluster", "fs_cluster",
                                                       m_single_storage_layout, ghi::EBlendMode::Alpha, false));
-    AU_TRY(m_bezier_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::BEZIER_WGSL, "vs_bezier", "fs_bezier",
+    m_bezier_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::BEZIER_WGSL, "vs_bezier", "fs_bezier",
                                                      m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_prim_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::PRIMITIVE_WGSL, "vs_primitive",
+    m_prim_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::PRIMITIVE_WGSL, "vs_primitive",
                                                    "fs_primitive", m_indexed_storage_layout, ghi::EBlendMode::Alpha,
                                                    true));
-    AU_TRY(m_card_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::CARD_WGSL, "vs_card", "fs_card",
+    m_card_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::CARD_WGSL, "vs_card", "fs_card",
                                                    m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_marker_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::MARKER_WGSL, "vs_marker", "fs_marker",
+    m_marker_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::MARKER_WGSL, "vs_marker", "fs_marker",
                                                      m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_text_pipe, create_graphics_stage_wgsl(device, canvas2d_wgsl::TEXT_WGSL, "vs_text", "fs_text",
+    m_text_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::TEXT_WGSL, "vs_text", "fs_text",
                                                    m_text_layout, ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_overlay_wire_pipe,
-           create_graphics_stage_wgsl(device, canvas2d_wgsl::OVERLAY_WIRE_WGSL, "vs_overlay_wire", "fs_overlay_wire",
+    m_overlay_wire_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::OVERLAY_WIRE_WGSL, "vs_overlay_wire", "fs_overlay_wire",
                                       m_overlay_wire_layout, ghi::EBlendMode::Alpha, false));
-    AU_TRY(m_overlay_prim_pipe,
-           create_graphics_stage_wgsl(device, canvas2d_wgsl::OVERLAY_PRIMITIVE_WGSL, "vs_overlay_primitive",
+    m_overlay_prim_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::OVERLAY_PRIMITIVE_WGSL, "vs_overlay_primitive",
                                       "fs_overlay_primitive", m_single_storage_layout, ghi::EBlendMode::Alpha, false));
 #else
-    AU_TRY(m_reset_indirect_pipe, create_compute_stage_glsl(device, canvas2d_glsl::CS_RESET_INDIRECT_GLSL, m_cull_layout));
-    AU_TRY(m_cull_cards_pipe, create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_CARDS_GLSL, m_cull_layout));
-    AU_TRY(m_cull_beziers_pipe, create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_BEZIERS_GLSL, m_cull_layout));
-    AU_TRY(m_cull_prims_pipe, create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_PRIMS_GLSL, m_cull_layout));
-    AU_TRY(m_clamp_indirect_pipe, create_compute_stage_glsl(device, canvas2d_glsl::CS_CLAMP_INDIRECT_GLSL, m_cull_layout));
+    m_reset_indirect_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_RESET_INDIRECT_GLSL, m_cull_layout));
+    m_cull_cards_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_CARDS_GLSL, m_cull_layout));
+    m_cull_beziers_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_BEZIERS_GLSL, m_cull_layout));
+    m_cull_prims_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_PRIMS_GLSL, m_cull_layout));
+    m_clamp_indirect_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CLAMP_INDIRECT_GLSL, m_cull_layout));
 
-    AU_TRY(m_grid_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_GRID_GLSL, canvas2d_glsl::FS_GRID_GLSL,
+    m_grid_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_GRID_GLSL, canvas2d_glsl::FS_GRID_GLSL,
                                                    m_grid_layout, ghi::EBlendMode::Opaque, false));
-    AU_TRY(m_cluster_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_CLUSTER_GLSL,
+    m_cluster_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_CLUSTER_GLSL,
                                                       canvas2d_glsl::FS_CLUSTER_GLSL, m_single_storage_layout,
                                                       ghi::EBlendMode::Alpha, false));
-    AU_TRY(m_bezier_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_BEZIER_GLSL,
+    m_bezier_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_BEZIER_GLSL,
                                                      canvas2d_glsl::FS_BEZIER_GLSL, m_indexed_storage_layout,
                                                      ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_prim_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_PRIMITIVE_GLSL,
+    m_prim_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_PRIMITIVE_GLSL,
                                                    canvas2d_glsl::FS_PRIMITIVE_GLSL, m_indexed_storage_layout,
                                                    ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_card_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_CARD_GLSL, canvas2d_glsl::FS_CARD_GLSL,
+    m_card_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_CARD_GLSL, canvas2d_glsl::FS_CARD_GLSL,
                                                    m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_marker_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_MARKER_GLSL,
+    m_marker_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_MARKER_GLSL,
                                                      canvas2d_glsl::FS_MARKER_GLSL, m_indexed_storage_layout,
                                                      ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_text_pipe, create_graphics_stage_glsl(device, canvas2d_glsl::VS_TEXT_GLSL, canvas2d_glsl::FS_TEXT_GLSL,
+    m_text_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_TEXT_GLSL, canvas2d_glsl::FS_TEXT_GLSL,
                                                    m_text_layout, ghi::EBlendMode::Alpha, true));
-    AU_TRY(m_overlay_wire_pipe,
-           create_graphics_stage_glsl(device, canvas2d_glsl::VS_OVERLAY_WIRE_GLSL, canvas2d_glsl::FS_OVERLAY_WIRE_GLSL,
+    m_overlay_wire_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_OVERLAY_WIRE_GLSL, canvas2d_glsl::FS_OVERLAY_WIRE_GLSL,
                                       m_overlay_wire_layout, ghi::EBlendMode::Alpha, false));
-    AU_TRY(m_overlay_prim_pipe,
-           create_graphics_stage_glsl(device, canvas2d_glsl::VS_OVERLAY_PRIMITIVE_GLSL,
+    m_overlay_prim_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_OVERLAY_PRIMITIVE_GLSL,
                                       canvas2d_glsl::FS_PRIMITIVE_GLSL, m_single_storage_layout,
                                       ghi::EBlendMode::Alpha, false));
 #endif

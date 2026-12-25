@@ -63,7 +63,7 @@ namespace iavis
   /** @cond INTERNAL */
   auto create_default_textures_and_materials(Scene &scene) -> Result<void>
   {
-    scene->textures.push_back(ghi::utils::get_default_image());
+    scene->textures.push_back(ghi::utils::get_default_image(scene->context->device));
     scene->dirty_textures.push_back(0);
 
     u8 black_pixel[4] = {0, 0, 0, 255};
@@ -71,7 +71,9 @@ namespace iavis
     scene->textures.push_back(blank_image);
     scene->dirty_textures.push_back(1);
 
-    scene->materials.push_back(MaterialData());
+    MaterialData default_material{};
+    default_material.diffuse_color = Color::white().pack_to_u32();
+    scene->materials.push_back(default_material);
     scene->dirty_materials.push_back(0);
 
     MaterialData blank_material{};

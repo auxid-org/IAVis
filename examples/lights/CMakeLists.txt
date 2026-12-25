@@ -8,6 +8,6 @@ set_target_properties(iavis-lights PROPERTIES CXX_SCAN_FOR_MODULES ON)
 
 target_link_libraries(iavis-lights PRIVATE
         IAVis
-        glm::glm
+        iamath
         SDL3::SDL3
 )

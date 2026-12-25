@@ -307,7 +307,7 @@ namespace iavis
       {
         au::Vec<u32> fresh;
         fresh.push_back(b);
-        card_adj_extra.insert(card, std::move(fresh));
+        card_adj_extra.insert_or_assign(card, std::move(fresh));
       }
     };
     const Bezier2D &z = beziers[b];

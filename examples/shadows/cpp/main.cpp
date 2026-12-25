@@ -8,17 +8,18 @@
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 #include <auxid/macros.hpp>
+#include <cmath>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 
 import auxid;
+import iamath;
 import iavis;
 
 namespace iavis
 {
   using namespace au;
+  using namespace iamath;
 
   auto main() -> Result<void>
   {
@@ -60,16 +61,17 @@ namespace iavis
     AU_TRY_VAR(texture, iavis::create_texture_from_file(scene, "examples/res/Rock063_1K-JPG_Color.jpg"));
     AU_TRY_VAR(material, iavis::create_material(scene, texture, {1.0f, 1.0f, 1.0f}));
 
-    iavis::set_projection_matrix(instance, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
+    iavis::set_projection_matrix(
+        instance,
+        perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
     iavis::set_view_matrix(
-        instance, glm::lookAt(glm::vec3(0.0f, 4.0f, 8.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+        instance, look_at(vec3(0.0f, 4.0f, 8.0f), vec3(0.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
 
     // Floor plane
     const auto cube_geom = iavis::get_cube_geometry(scene);
     AU_TRY_VAR(floor_entity, iavis::add_entity(scene, cube_geom, material));
     iavis::set_entity_transform(scene, floor_entity,
-                                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.0f, 0.0f)) *
-                                    glm::scale(glm::mat4(1.0f), glm::vec3(10.0f, 0.2f, 10.0f)));
+                                compose(vec3(0.0f, -1.0f, 0.0f), quat(), vec3(10.0f, 0.2f, 10.0f)));
 
     // Floating cube
     AU_TRY_VAR(cube_entity, iavis::add_entity(scene, cube_geom, material));
@@ -98,15 +100,15 @@ namespace iavis
       last_frame = current_frame;
 
       // Update Light 0 (White rotating, casting shadows)
-      glm::vec3 light_pos = glm::vec3(sin(current_frame * 1.0f) * 5.0f, 4.0f, cos(current_frame * 1.0f) * 5.0f);
-      iavis::set_light(instance, 0, light_pos, glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.1f), glm::vec3(1.0f),
-                       glm::vec3(1.0f));
+      vec3 light_pos = vec3(std::sin(current_frame * 1.0f) * 5.0f, 4.0f, std::cos(current_frame * 1.0f) * 5.0f);
+      iavis::set_light(instance, 0, light_pos, vec3(0.0f, 0.0f, 0.0f), filled(0.1f), filled(1.0f), filled(1.0f));
 
       // Rotate the floating cube
       iavis::set_entity_transform(
           scene, cube_entity,
-          glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
-              glm::rotate(glm::mat4(1.0f), current_frame * glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.2f)));
+          compose(vec3(0.0f, 1.0f, 0.0f),
+                  rotation_around(vec3(0.5f, 1.0f, 0.2f), Angle::from_degrees(current_frame * 45.0f)).value_or(quat{}),
+                  filled(1.0f)));
 
       iavis::render_scene(scene);
     }

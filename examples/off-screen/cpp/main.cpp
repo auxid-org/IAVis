@@ -9,15 +9,15 @@
 
 #include <auxid/macros.hpp>
 #include <fstream>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 
 import auxid;
+import iamath;
 import iavis;
 
 namespace iavis
 {
   using namespace au;
+  using namespace iamath;
 
   auto main() -> Result<void>
   {
@@ -39,21 +39,23 @@ namespace iavis
     AU_TRY_VAR(texture, iavis::create_texture_from_file(scene, "examples/res/Rock063_1K-JPG_Color.jpg"));
     AU_TRY_VAR(material, iavis::create_material(scene, texture, {1.0f, 1.0f, 1.0f}));
 
-    iavis::set_projection_matrix(instance, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
+    iavis::set_projection_matrix(
+        instance,
+        perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
     iavis::set_view_matrix(
-        instance, glm::lookAt(glm::vec3(2.0f, 2.0f, 3.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+        instance, look_at(vec3(2.0f, 2.0f, 3.0f), vec3(0.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
 
     const auto cube = iavis::get_cube_geometry(scene);
     AU_TRY_VAR(entity, iavis::add_entity(scene, cube, material));
 
     iavis::set_light_count(instance, 1);
-    iavis::set_light(instance, 0, glm::vec3(2.0f, 3.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.1f),
-                     glm::vec3(1.0f), glm::vec3(1.0f));
+    iavis::set_light(instance, 0, vec3(2.0f, 3.0f, 2.0f), vec3(0.0f, 0.0f, 0.0f), filled(0.1f), filled(1.0f),
+                     filled(1.0f));
 
     logger.info("successfully initialized the engine for offscreen rendering");
 
-    iavis::set_entity_transform(scene, entity,
-                                glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.0f)));
+    iavis::set_entity_transform(
+        scene, entity, to_mat4(rotation_around(vec3(0.5f, 1.0f, 0.0f), Angle::from_degrees(45.0f)).value_or(quat{})));
 
     iavis::render_scene(scene);
 

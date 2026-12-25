@@ -12,17 +12,17 @@
 // page needs no file system. index.html forwards resizes to cube_resize().
 
 #include <auxid/macros.hpp>
+#include <cmath>
 
 #include <emscripten.h>
 #include <webgpu/webgpu.h>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
-
 import auxid;
+import iamath;
 import iavis;
 
 using namespace au;
+using namespace iamath;
 
 namespace
 {
@@ -52,7 +52,9 @@ namespace
   auto apply_projection() -> void
   {
     const f32 aspect = static_cast<f32>(g_app->width) / static_cast<f32>(g_app->height > 0u ? g_app->height : 1u);
-    iavis::set_projection_matrix(g_app->context, glm::perspective(glm::radians(45.0f), aspect, 0.1f, 100.0f));
+    iavis::set_projection_matrix(
+        g_app->context,
+        perspective(Angle::from_degrees(45.0f), aspect, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
   }
 
   // 64x64 two-tone checkerboard with a darker grout line.
@@ -92,8 +94,8 @@ namespace
 
     iavis::set_background_color(a.context, {0.06f, 0.08f, 0.12f});
     apply_projection();
-    iavis::set_view_matrix(a.context, glm::lookAt(glm::vec3(0.0f, 3.0f, 7.0f), glm::vec3(0.0f, 0.2f, 0.0f),
-                                                  glm::vec3(0.0f, 1.0f, 0.0f)));
+    iavis::set_view_matrix(
+        a.context, look_at(vec3(0.0f, 3.0f, 7.0f), vec3(0.0f, 0.2f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
 
     const Vec<u8> checker = make_checker();
     AU_TRY_VAR(texture, iavis::create_texture(a.scene, 64u, 64u, Span<const u8>(checker.data(), checker.size())));
@@ -103,16 +105,14 @@ namespace
 
     const auto cube_geometry = iavis::get_cube_geometry(a.scene);
     AU_TRY_VAR(floor, iavis::add_entity(a.scene, cube_geometry, floor_material));
-    iavis::set_entity_transform(a.scene, floor,
-                                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.2f, 0.0f)) *
-                                    glm::scale(glm::mat4(1.0f), glm::vec3(8.0f, 0.2f, 8.0f)));
+    iavis::set_entity_transform(a.scene, floor, compose(vec3(0.0f, -1.2f, 0.0f), quat(), vec3(8.0f, 0.2f, 8.0f)));
     AU_TRY_VAR(cube, iavis::add_entity(a.scene, cube_geometry, cube_material));
     a.cube = cube;
 
     iavis::set_light_count(a.context, 1);
     iavis::set_shadow_mapping_enabled(a.context, true);
-    iavis::set_light(a.context, 0, glm::vec3(3.0f, 6.0f, 3.0f), glm::vec3(0.0f), glm::vec3(0.18f),
-                     glm::vec3(0.9f, 0.88f, 0.82f), glm::vec3(0.6f));
+    iavis::set_light(a.context, 0, vec3(3.0f, 6.0f, 3.0f), vec3(), filled(0.18f), vec3(0.9f, 0.88f, 0.82f),
+                     filled(0.6f));
     return {};
   }
 
@@ -122,9 +122,11 @@ namespace
     if (!a.ready)
       return; // the device is still being created (or setup failed)
     const f32 t = static_cast<f32>((emscripten_get_now() - a.start_ms) * 0.001);
-    iavis::set_entity_transform(a.scene, a.cube,
-                                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.4f + 0.25f * glm::sin(t * 1.3f), 0.0f)) *
-                                    glm::rotate(glm::mat4(1.0f), t * glm::radians(45.0f), glm::vec3(0.5f, 1.0f, 0.0f)));
+    iavis::set_entity_transform(
+        a.scene, a.cube,
+        compose(vec3(0.0f, 0.4f + 0.25f * std::sin(t * 1.3f), 0.0f),
+                rotation_around(vec3(0.5f, 1.0f, 0.0f), Angle::from_degrees(t * 45.0f)).value_or(quat{}),
+                filled(1.0f)));
     iavis::render_scene(a.scene);
   }
 } // namespace

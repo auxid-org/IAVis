@@ -24,15 +24,6 @@
       }
     },
     {
-      "name": "IAVis-x64-windows-msvc",
-      "displayName": "IAVis Windows x64 (Ninja MSVC)",
-      "inherits": "x64-windows-msvc",
-      "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/libauxid/cmake/toolchains/x64-windows-msvc.cmake"
-      }
-    },
-    {
       "name": "IAVis-x64-windows-clang",
       "displayName": "IAVis Windows x64 (Ninja Clang)",
       "inherits": "x64-windows-clang",
@@ -48,33 +39,6 @@
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/libauxid/cmake/toolchains/arm64-windows-clang.cmake"
-      }
-    },
-    {
-      "name": "IAVis-arm64-windows-msvc",
-      "displayName": "IAVis Windows ARM64 (Ninja MSVC)",
-      "inherits": "arm64-windows-msvc",
-      "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/libauxid/cmake/toolchains/arm64-windows-msvc.cmake"
-      }
-    },
-    {
-      "name": "IAVis-x64-windows",
-      "displayName": "IAVis Windows x64 (Visual Studio 2026)",
-      "inherits": "x64-windows",
-      "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/libauxid/cmake/toolchains/x64-windows-msvc.cmake"
-      }
-    },
-    {
-      "name": "IAVis-arm64-windows",
-      "displayName": "IAVis Windows ARM64 (Visual Studio 2026)",
-      "inherits": "arm64-windows",
-      "binaryDir": "${sourceDir}/out/build/${presetName}",
-      "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/libauxid/cmake/toolchains/arm64-windows-msvc.cmake"
       }
     },
     {
@@ -109,28 +73,12 @@
       "configurePreset": "IAVis-arm64-linux"
     },
     {
-      "name": "IAVis-x64-windows-msvc",
-      "configurePreset": "IAVis-x64-windows-msvc"
-    },
-    {
       "name": "IAVis-x64-windows-clang",
       "configurePreset": "IAVis-x64-windows-clang"
     },
     {
       "name": "IAVis-arm64-windows-clang",
       "configurePreset": "IAVis-arm64-windows-clang"
-    },
-    {
-      "name": "IAVis-arm64-windows-msvc",
-      "configurePreset": "IAVis-arm64-windows-msvc"
-    },
-    {
-      "name": "IAVis-x64-windows",
-      "configurePreset": "IAVis-x64-windows"
-    },
-    {
-      "name": "IAVis-arm64-windows",
-      "configurePreset": "IAVis-arm64-windows"
     },
     {
       "name": "IAVis-arm64-darwin",
@@ -153,14 +101,6 @@
     {
       "name": "IAVis-x64-linux",
       "configurePreset": "IAVis-x64-linux",
-      "configuration": "Release",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "IAVis-x64-windows",
-      "configurePreset": "IAVis-x64-windows",
       "configuration": "Release",
       "output": {
         "outputOnFailure": true

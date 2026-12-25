@@ -15,10 +15,10 @@
 module;
 
 #include <auxid/macros.hpp>
-#include <utility>
 
-#include <glm/glm.hpp>
-#include <glm/gtc/constants.hpp>
+#include <cmath>
+#include <numbers>
+#include <utility>
 
 module iavis;
 
@@ -32,12 +32,10 @@ namespace iavis
     const usize vertex_bytes = vertices.size() * sizeof(GeometryVertex);
     const usize index_bytes = indices.size() * sizeof(u32);
 
-    AU_TRY_VAR(vertex_buffer,
-               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex, vertex_bytes,
-                                                      vertices.data(), vertex_bytes));
-    AU_TRY_VAR(index_buffer,
-               ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Index, index_bytes,
-                                                      indices.data(), index_bytes));
+    AU_TRY_VAR(vertex_buffer, ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Vertex,
+                                                                     vertex_bytes, vertices.data(), vertex_bytes));
+    AU_TRY_VAR(index_buffer, ghi::utils::create_device_local_buffer(scene->context->device, ghi::EBufferUsage::Index,
+                                                                    index_bytes, indices.data(), index_bytes));
 
     const auto result = GeometryData{vertex_buffer, index_buffer, static_cast<u32>(indices.size())};
 
@@ -139,17 +137,17 @@ namespace iavis
     out_indices.clear();
 
     const f32 half_height = height / 2.0f;
-    const f32 sector_step = 2.0f * glm::pi<f32>() / sector_count;
+    const f32 sector_step = 2.0f * std::numbers::pi_v<f32> / sector_count;
 
     for (u32 i = 0; i <= sector_count; ++i)
     {
       const f32 sector_angle = i * sector_step;
-      const f32 x = radius * cos(sector_angle);
-      const f32 z = radius * sin(sector_angle);
+      const f32 x = radius * std::cos(sector_angle);
+      const f32 z = radius * std::sin(sector_angle);
       const f32 u = static_cast<f32>(i) / sector_count;
 
-      const f32 nx = cos(sector_angle);
-      const f32 nz = sin(sector_angle);
+      const f32 nx = std::cos(sector_angle);
+      const f32 nz = std::sin(sector_angle);
       out_vertices.push_back({{x, -half_height, z}, u, {nx, 0.0f, nz}, 1.0f});
       out_vertices.push_back({{x, half_height, z}, u, {nx, 0.0f, nz}, 0.0f});
     }
@@ -176,20 +174,20 @@ namespace iavis
     out_vertices.clear();
     out_indices.clear();
 
-    const f32 sector_step = 2.0f * glm::pi<f32>() / sector_count;
-    const f32 stack_step = glm::pi<f32>() / stack_count;
+    const f32 sector_step = 2.0f * std::numbers::pi_v<f32> / sector_count;
+    const f32 stack_step = std::numbers::pi_v<f32> / stack_count;
 
     for (u32 i = 0; i <= stack_count; ++i)
     {
-      const f32 stack_angle = glm::pi<f32>() / 2.0f - i * stack_step;
-      const f32 xy = radius * cos(stack_angle);
-      const f32 y = radius * sin(stack_angle);
+      const f32 stack_angle = std::numbers::pi_v<f32> / 2.0f - i * stack_step;
+      const f32 xy = radius * std::cos(stack_angle);
+      const f32 y = radius * std::sin(stack_angle);
 
       for (u32 j = 0; j <= sector_count; ++j)
       {
         const f32 sector_angle = j * sector_step;
-        const f32 x = xy * cos(sector_angle);
-        const f32 z = xy * sin(sector_angle);
+        const f32 x = xy * std::cos(sector_angle);
+        const f32 z = xy * std::sin(sector_angle);
         const f32 u = static_cast<f32>(j) / sector_count;
         const f32 v = static_cast<f32>(i) / stack_count;
         const f32 nx = x / radius;
@@ -245,5 +243,6 @@ namespace iavis
 
     return {};
   }
+
   /** @endcond */
 } // namespace iavis

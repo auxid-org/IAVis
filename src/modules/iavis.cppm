@@ -11,11 +11,10 @@ module;
 
 #include <functional>
 
-#include <glm/glm.hpp>
-
 export module iavis;
 
 import auxid;
+import iamath;
 
 export import iavis.definitions;
 export import iavis.internal;
@@ -98,7 +97,7 @@ export namespace iavis
    * @param view_matrix 4x4 view matrix.
    * @return Nothing.
    */
-  auto set_view_matrix(Context &context, const glm::mat4 &view_matrix) -> void;
+  auto set_view_matrix(Context &context, const iamath::mat4 &view_matrix) -> void;
 
   /**
    * @brief Sets the projection matrix used for rendering.
@@ -106,7 +105,7 @@ export namespace iavis
    * @param projection_matrix 4x4 projection matrix.
    * @return Nothing.
    */
-  auto set_projection_matrix(Context &context, const glm::mat4 &projection_matrix) -> void;
+  auto set_projection_matrix(Context &context, const iamath::mat4 &projection_matrix) -> void;
 
   /**
    * @brief Sets a light in the scene.
@@ -119,8 +118,8 @@ export namespace iavis
    * @param specular Specular color/intensity of the light.
    * @return Nothing.
    */
-  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &target,
-                 const glm::vec3 &ambient, const glm::vec3 &diffuse, const glm::vec3 &specular) -> void;
+  auto set_light(Context &context, u32 index, const iamath::vec3 &position, const iamath::vec3 &target,
+                 const iamath::vec3 &ambient, const iamath::vec3 &diffuse, const iamath::vec3 &specular) -> void;
 
   /**
    * @brief Sets the shadow bias used for shadow mapping.
@@ -301,7 +300,7 @@ export namespace iavis
    * @param transform_matrix 4x4 model matrix (world transform).
    * @return Nothing.
    */
-  auto set_entity_transform(Scene &scene, Entity entity, const glm::mat4 &transform_matrix) -> void;
+  auto set_entity_transform(Scene &scene, Entity entity, const iamath::mat4 &transform_matrix) -> void;
 } // namespace iavis
 
 #if !defined(IAVIS_DONT_ALIAS_TO_VIS)

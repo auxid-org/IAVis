@@ -5,7 +5,7 @@ if (IAVis_BUILD_3D OR IAVis_BUILD_CANVAS2D)
         FetchContent_Declare(
                 IAGHI
                 GIT_REPOSITORY https://github.com/auxid-org/iaghi.git
-                GIT_TAG        961708e8a9efdec5d653f0418dac5055e11a8d52
+                GIT_TAG        b7f57c3da684975ac01cc394a9c314ed6a71e801
                 OVERRIDE_FIND_PACKAGE
         )
 
@@ -26,14 +26,13 @@ if (IAVis_BUILD_3D OR IAVis_BUILD_CANVAS2D)
 endif ()
 
 if (IAVis_BUILD_3D)
-    if (NOT TARGET glm)
+    if (NOT TARGET iamath)
         FetchContent_Declare(
-                glm
-                GIT_REPOSITORY https://github.com/g-truc/glm
-                GIT_TAG        1.0.3
-                OVERRIDE_FIND_PACKAGE
+                iamath
+                GIT_REPOSITORY https://github.com/auxid-org/iamath.git
+                GIT_TAG        a53ae578d6d9b08eb16f677418b46bfaae607509
         )
-        FetchContent_MakeAvailable(glm)
+        FetchContent_MakeAvailable(iamath)
     endif ()
 
     if (IAVis_BUILD_EXAMPLES AND NOT EMSCRIPTEN)

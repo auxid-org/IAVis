@@ -18,11 +18,10 @@ module;
 #include <functional>
 #include <utility>
 
-#include <glm/gtc/matrix_transform.hpp>
-
 module iavis;
 
 import auxid;
+import iamath;
 import iavis.internal;
 
 namespace iavis
@@ -58,8 +57,7 @@ namespace iavis
     }
 
     // Everything after the device exists; shared by the sync and async paths.
-    auto finish_context(Context_T *context, const ContextCreateInfo &create_info, ghi::Device device)
-        -> Result<Context>
+    auto finish_context(Context_T *context, const ContextCreateInfo &create_info, ghi::Device device) -> Result<Context>
     {
       ContextDeleter deleter{};
       context->device = device;
@@ -82,8 +80,8 @@ namespace iavis
         return fail(std::move(pipeline_res.unwrap_err()));
       }
 
-      set_projection_matrix(result, glm::mat4(1.0f));
-      set_view_matrix(result, glm::mat4(1.0f));
+      set_projection_matrix(result, iamath::mat4());
+      set_view_matrix(result, iamath::mat4());
 
       return result;
     }
@@ -114,16 +112,17 @@ namespace iavis
       return;
     }
 
-    ghi::create_device_async(device_init_info(create_info),
-                             [context, create_info, on_complete = std::move(on_complete)](Result<ghi::Device> device_res) {
-                               if (device_res.is_err())
-                               {
-                                 free_context(context);
-                                 on_complete(fail(std::move(device_res.unwrap_err())));
-                                 return;
-                               }
-                               on_complete(finish_context(context, create_info, device_res.unwrap()));
-                             });
+    ghi::create_device_async(
+        device_init_info(create_info),
+        [context, create_info, on_complete = std::move(on_complete)](Result<ghi::Device> device_res) {
+          if (device_res.is_err())
+          {
+            free_context(context);
+            on_complete(fail(std::move(device_res.unwrap_err())));
+            return;
+          }
+          on_complete(finish_context(context, create_info, device_res.unwrap()));
+        });
   }
 
   auto get_surface_size(const Context &context) -> Pair<u32, u32>
@@ -152,19 +151,19 @@ namespace iavis
     context->clear_color[3] = 1.0f;
   }
 
-  auto set_view_matrix(Context &context, const glm::mat4 &view_matrix) -> void
+  auto set_view_matrix(Context &context, const iamath::mat4 &view_matrix) -> void
   {
     context->per_frame_data.view = view_matrix;
   }
 
-  auto set_projection_matrix(Context &context, const glm::mat4 &projection_matrix) -> void
+  auto set_projection_matrix(Context &context, const iamath::mat4 &projection_matrix) -> void
   {
     context->per_frame_data.projection = projection_matrix;
-    context->per_frame_data.projection[1][1] *= -1; // Vulkan Y-flip
+    context->per_frame_data.projection.y.y *= -1; // Vulkan Y-flip
   }
 
-  auto set_light(Context &context, u32 index, const glm::vec3 &position, const glm::vec3 &target,
-                 const glm::vec3 &ambient, const glm::vec3 &diffuse, const glm::vec3 &specular) -> void
+  auto set_light(Context &context, u32 index, const iamath::vec3 &position, const iamath::vec3 &target,
+                 const iamath::vec3 &ambient, const iamath::vec3 &diffuse, const iamath::vec3 &specular) -> void
   {
     if (index >= 4)
       return;
@@ -176,9 +175,17 @@ namespace iavis
 
     if (index == 0)
     {
-      glm::mat4 light_projection = glm::perspective(glm::radians(90.0f), 1.0f, 0.1f, 100.0f);
-      light_projection[1][1] *= -1; // Vulkan Y-flip
-      glm::mat4 light_view = glm::lookAt(position, target, glm::vec3(0.0f, 1.0f, 0.0f));
+      iamath::mat4 light_projection =
+          iamath::perspective(iamath::Angle::from_degrees(90.0f), 1.0f, 0.1f, 100.0f, iamath::DepthRange::ZeroToOne)
+              .value_or(iamath::mat4{});
+      light_projection.y.y *= -1; // Vulkan Y-flip
+
+      // A light that shines straight up or down needs another direction for the top of its picture.
+      const Option<iamath::mat4> upright = iamath::look_at(position, target, iamath::vec3(0.0f, 1.0f, 0.0f));
+      const iamath::mat4 light_view =
+          upright.is_some()
+              ? *upright
+              : iamath::look_at(position, target, iamath::vec3(0.0f, 0.0f, 1.0f)).value_or(iamath::mat4{});
       context->per_frame_data.light_space_matrix = light_projection * light_view;
     }
   }

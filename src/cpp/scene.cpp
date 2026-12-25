@@ -19,11 +19,10 @@ module;
 #include <cstring>
 #include <utility>
 
-#include <glm/glm.hpp>
-
 module iavis;
 
 import auxid;
+import iamath;
 import iavis.internal;
 
 namespace iavis
@@ -92,16 +91,15 @@ namespace iavis
     };
     const ghi::BufferDesc material_buffer_descs[] = {material_buffer_desc};
     ghi::Buffer *material_buffer_outs[] = {&scene->material_ssbo};
-    if (const auto buffer_res =
-            ghi::create_buffers(context->device, material_buffer_descs, material_buffer_outs);
+    if (const auto buffer_res = ghi::create_buffers(context->device, material_buffer_descs, material_buffer_outs);
         buffer_res.is_err())
     {
       return fail(std::move(buffer_res.unwrap_err()));
     }
 
     ghi::DescriptorTable *global_table_outs[] = {&scene->global_descriptor_table};
-    if (const auto table_res = ghi::create_descriptor_tables(context->device, false, context->global_ubo_layout,
-                                                           global_table_outs);
+    if (const auto table_res =
+            ghi::create_descriptor_tables(context->device, false, context->global_ubo_layout, global_table_outs);
         table_res.is_err())
     {
       return fail(std::move(table_res.unwrap_err()));
@@ -158,10 +156,12 @@ namespace iavis
                   .is_err())
             continue;
         }
-        updates.push_back({.table = scene->texture_tables[index], .binding = 0, .array_element = 0,
-                           .image = scene->textures[index]});
-        updates.push_back({.table = scene->texture_tables[index], .binding = 1, .array_element = 0,
-                           .sampler = ghi::utils::get_default_sampler()});
+        updates.push_back(
+            {.table = scene->texture_tables[index], .binding = 0, .array_element = 0, .image = scene->textures[index]});
+        updates.push_back({.table = scene->texture_tables[index],
+                           .binding = 1,
+                           .array_element = 0,
+                           .sampler = ghi::utils::get_default_sampler(scene->context->device)});
 #else
         updates.push_back({
             .table = scene->global_descriptor_table,
@@ -169,7 +169,7 @@ namespace iavis
             .array_element = index,
 
             .image = scene->textures[index],
-            .sampler = ghi::utils::get_default_sampler(),
+            .sampler = ghi::utils::get_default_sampler(scene->context->device),
         });
 #endif
       }
@@ -193,6 +193,7 @@ namespace iavis
       scene->dirty_materials.clear();
     }
   }
+
   /** @endcond */
 
   auto render_scene(Scene &scene) -> void
@@ -250,10 +251,11 @@ namespace iavis
         const auto &entity = scene->entities[scene->sorted_entities[i]];
         auto &instance_data = instance_ptr[total_instances];
         instance_data.model_matrix = entity.transform_matrix;
-        glm::mat3 nm = entity.normal_matrix;
-        instance_data.normal_matrix_col0 = glm::vec4(nm[0], 0.0f);
-        instance_data.normal_matrix_col1 = glm::vec4(nm[1], 0.0f);
-        instance_data.normal_matrix_col2 = glm::vec4(nm[2], 0.0f);
+        const iamath::mat3 &nm = entity.normal_matrix;
+        const auto column = [](const iamath::vec3 &v) -> iamath::vec4 { return {v.x, v.y, v.z, 0.0f}; };
+        instance_data.normal_matrix_col0 = column(nm.x);
+        instance_data.normal_matrix_col1 = column(nm.y);
+        instance_data.normal_matrix_col2 = column(nm.z);
         instance_data.material_index = static_cast<u32>(entity.material);
 
         total_instances++;

@@ -29,10 +29,6 @@ if (IAVis_BUILD_CORE)
         # -pthread (or its absence, with AUXID_WASM_THREADS=OFF) comes from the libauxid target.
         target_compile_options(IAVisCore PUBLIC -msimd128)
     endif ()
-
-    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND WIN32)
-        target_link_libraries(IAVisCore PRIVATE stdc++exp)
-    endif ()
 endif ()
 
 # -----------------------------------------------------------------------------
@@ -64,10 +60,6 @@ if (IAVis_BUILD_CANVAS2D)
 
     if (EMSCRIPTEN OR IAGHI_BACKEND_WEBGPU)
         target_compile_definitions(IAVisCanvas2D PRIVATE IAVIS_BACKEND_WEBGPU=1)
-    endif ()
-
-    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND WIN32)
-        target_link_libraries(IAVisCanvas2D PRIVATE stdc++exp)
     endif ()
 endif ()
 
@@ -108,16 +100,12 @@ if (IAVis_BUILD_3D)
         target_link_libraries(IAVis PUBLIC IAVisCanvas2D)
     endif ()
 
+    target_link_libraries(IAVis PUBLIC iamath)
     target_link_libraries(IAVis PRIVATE
-            glm
             IAGHI
     )
 
     if (EMSCRIPTEN OR IAGHI_BACKEND_WEBGPU)
         target_compile_definitions(IAVis PRIVATE IAVIS_BACKEND_WEBGPU=1)
-    endif ()
-
-    if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND WIN32)
-        target_link_libraries(IAVis PRIVATE stdc++exp)
     endif ()
 endif ()

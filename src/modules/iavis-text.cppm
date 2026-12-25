@@ -123,7 +123,7 @@ public:
         const Run fresh{.key = key, .start = start, .count = count};
         if (run == nullptr)
         {
-          m_runs.insert(owner, fresh);
+          m_runs.insert_or_assign(owner, fresh);
           run = m_runs.find(owner);
         }
         else

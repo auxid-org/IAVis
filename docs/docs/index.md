@@ -14,7 +14,7 @@
 
 ## Requirements
 
-- C++20 compiler with module support (MSVC or Clang)
+- Clang 21 or newer
 - CMake 3.28+
 - Vulkan-capable GPU and drivers
 - **Documentation builds:** Python 3, [Doxygen](https://www.doxygen.nl/) 1.9.8+ (1.11+ recommended for C++ modules)
@@ -43,7 +43,7 @@ auxid_setup_project()
 
 add_executable(my_app main.cpp)
 set_target_properties(my_app PROPERTIES CXX_SCAN_FOR_MODULES ON)
-target_link_libraries(my_app PRIVATE IAVis glm::glm SDL3::SDL3)
+target_link_libraries(my_app PRIVATE IAVis iamath SDL3::SDL3)
 ```
 
 Minimal SDL3 example:
@@ -53,15 +53,15 @@ Minimal SDL3 example:
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 
 #include <utility>
 
 import auxid;
+import iamath;
 import iavis;
 
 using namespace au;
+using namespace iamath;
 
 auto run(SDL_Window *window) -> Result<void>
 {
@@ -82,8 +82,9 @@ auto run(SDL_Window *window) -> Result<void>
   AU_TRY_VAR(scene, iavis::create_scene(context));
 
   iavis::set_background_color(context, {0.1f, 0.2f, 0.3f});
-  iavis::set_projection_matrix(context, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
-  iavis::set_view_matrix(context, glm::lookAt(glm::vec3(0, 0, 3), glm::vec3(0, 0, 0), glm::vec3(0, 1, 0)));
+  iavis::set_projection_matrix(context, perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f,
+                                                      DepthRange::ZeroToOne).value_or(mat4{}));
+  iavis::set_view_matrix(context, look_at(vec3(0, 0, 3), vec3(0, 0, 0), vec3(0, 1, 0)).value_or(mat4{}));
   iavis::set_light_count(context, 0);
 
   const auto cube = iavis::get_cube_geometry(scene);
@@ -97,7 +98,8 @@ auto run(SDL_Window *window) -> Result<void>
         running = false;
 
     const f32 seconds = static_cast<f32>(SDL_GetTicks()) / 1000.0f;
-    iavis::set_entity_transform(scene, entity, glm::rotate(glm::mat4(1.0f), seconds, glm::vec3(0.5f, 1.0f, 0.0f)));
+    const auto turn = rotation_around(vec3(0.5f, 1.0f, 0.0f), Angle::from_radians(seconds));
+    iavis::set_entity_transform(scene, entity, to_mat4(turn.value_or(quat{})));
     iavis::render_scene(scene);
   }
   return {};

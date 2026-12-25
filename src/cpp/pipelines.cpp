@@ -17,7 +17,6 @@ module;
 #include <auxid/macros.hpp>
 #include <utility>
 
-#include <glm/glm.hpp>
 
 #if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
 #include "../hpp/iavis3d_shaders_wgsl.hpp"
@@ -26,6 +25,7 @@ module;
 module iavis;
 
 import auxid;
+import iamath;
 import iavis.internal;
 
 namespace iavis
@@ -372,7 +372,7 @@ void main() {
     };
     const ghi::VertexInputAttribute vertex_attributes[] = {
         {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
-        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(glm::vec4)},
+        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(iamath::vec4)},
     };
 
     // Same matrices as Vulkan with clip Y negated in the shaders, which puts the image on screen
@@ -510,7 +510,7 @@ void main() {
     };
     const ghi::VertexInputAttribute main_vertex_attributes[] = {
         {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
-        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(glm::vec4)},
+        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(iamath::vec4)},
     };
 
     AU_TRY_VAR(main_pass_pipeline,
@@ -547,7 +547,7 @@ void main() {
     };
     const ghi::VertexInputAttribute shadow_vertex_attributes[] = {
         {.location = 0, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = 0},
-        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(glm::vec4)},
+        {.location = 1, .binding = 0, .format = ghi::EFormat::R32G32B32A32Float, .offset = sizeof(iamath::vec4)},
     };
 
     AU_TRY_VAR(shadow_pass_pipeline,

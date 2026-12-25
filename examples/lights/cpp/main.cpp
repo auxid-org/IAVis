@@ -8,17 +8,18 @@
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 #include <auxid/macros.hpp>
+#include <cmath>
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
-#include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 
 import auxid;
+import iamath;
 import iavis;
 
 namespace iavis
 {
   using namespace au;
+  using namespace iamath;
 
   auto main() -> Result<void>
   {
@@ -60,9 +61,11 @@ namespace iavis
     AU_TRY_VAR(texture, iavis::create_texture_from_file(scene, "examples/res/Rock063_1K-JPG_Color.jpg"));
     AU_TRY_VAR(material, iavis::create_material(scene, texture, {1.0f, 1.0f, 1.0f}));
 
-    iavis::set_projection_matrix(instance, glm::perspective(glm::radians(45.0f), 800.0f / 600.0f, 0.1f, 100.0f));
+    iavis::set_projection_matrix(
+        instance,
+        perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
     iavis::set_view_matrix(
-        instance, glm::lookAt(glm::vec3(0.0f, 1.0f, 3.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+        instance, look_at(vec3(0.0f, 1.0f, 3.0f), vec3(0.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
 
     const auto sphere = iavis::get_sphere_geometry(scene);
     AU_TRY_VAR(entity, iavis::add_entity(scene, sphere, material));
@@ -90,17 +93,17 @@ namespace iavis
       last_frame = current_frame;
 
       // Update Light 0 (Red-ish rotating)
-      iavis::set_light(instance, 0, glm::vec3(sin(current_frame * 1.5f) * 2.0f, 1.0f, cos(current_frame * 1.5f) * 2.0f),
-                       glm::vec3(0.0f), glm::vec3(0.05f), glm::vec3(0.8f, 0.2f, 0.2f), glm::vec3(1.0f));
+      iavis::set_light(instance, 0, vec3(std::sin(current_frame * 1.5f) * 2.0f, 1.0f, std::cos(current_frame * 1.5f) * 2.0f),
+                       vec3(), filled(0.05f), vec3(0.8f, 0.2f, 0.2f), filled(1.0f));
 
       // Update Light 1 (Blue-ish orbiting differently)
-      iavis::set_light(instance, 1,
-                       glm::vec3(cos(current_frame * 2.0f) * 2.5f, -1.0f, sin(current_frame * 2.0f) * 2.5f),
-                       glm::vec3(0.0f), glm::vec3(0.05f), glm::vec3(0.2f, 0.2f, 0.8f), glm::vec3(1.0f));
+      iavis::set_light(instance, 1, vec3(std::cos(current_frame * 2.0f) * 2.5f, -1.0f, std::sin(current_frame * 2.0f) * 2.5f),
+                       vec3(), filled(0.05f), vec3(0.2f, 0.2f, 0.8f), filled(1.0f));
 
       iavis::set_entity_transform(
           scene, entity,
-          glm::rotate(glm::mat4(1.0f), current_frame * glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+          to_mat4(
+              rotation_around(vec3(0.0f, 1.0f, 0.0f), Angle::from_degrees(current_frame * 30.0f)).value_or(quat{})));
 
       iavis::render_scene(scene);
     }
