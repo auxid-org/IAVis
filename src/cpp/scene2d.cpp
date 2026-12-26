@@ -15,6 +15,7 @@ module;
 #include <auxid/validator.hpp>
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 module iavis.scene2d;
@@ -23,8 +24,11 @@ namespace iavis
 {
   namespace
   {
-    auto has(Span<const u32> values, u32 value) -> bool
+    constexpr auto has(Span<const u32> values, u32 value) -> bool
     {
+      AU_EXAMPLE(has(std::array{3u, 7u}, 7));
+      AU_EXAMPLE(!has(std::array{3u, 7u}, 5));
+      AU_EXAMPLE(!has({}, 0));
       for (const u32 other : values)
       {
         if (other == value)
@@ -196,7 +200,7 @@ namespace iavis
     if (m_is_finalized)
     {
       dirty.cards.push_back(id);
-      index.update_item(id, card_items(), true, 0);
+      index.update_item(id, card_items(cards), true, 0);
     }
     return id;
   }
@@ -306,7 +310,7 @@ namespace iavis
     }
 
     if (builds_index)
-      index.build(card_items(), CARD_FLAG_HIDDEN);
+      index.build(card_items(cards), CARD_FLAG_HIDDEN);
     else
       index.clear();
     m_is_finalized = true;
@@ -314,12 +318,11 @@ namespace iavis
 
   auto Scene2D::link_connector(u32 b) -> void
   {
-    const auto append = [&](u32 card) { card_adj_extra[card].push_back(b); };
-    const Bezier2D &z = beziers[b];
+    const Bezier2D z = beziers[b];
     if (z.src_card < card_count())
-      append(z.src_card);
+      card_adj_extra[z.src_card].push_back(b);
     if (z.dst_card < card_count() && z.dst_card != z.src_card)
-      append(z.dst_card);
+      card_adj_extra[z.dst_card].push_back(b);
   }
 
   auto Scene2D::add_marker_link(u32 m, i32 delta) -> void
@@ -334,8 +337,8 @@ namespace iavis
     const bool now = links > 0u;
     if (was != now)
     {
-      markers[m].marker_flags = now ? (markers[m].marker_flags | MARKER_FLAG_CONNECTED)
-                                    : (markers[m].marker_flags & ~MARKER_FLAG_CONNECTED);
+      markers[m].marker_flags =
+          now ? (markers[m].marker_flags | MARKER_FLAG_CONNECTED) : (markers[m].marker_flags & ~MARKER_FLAG_CONNECTED);
       dirty.markers.push_back(m);
     }
   }
@@ -378,9 +381,37 @@ namespace iavis
       markers[m].world_y += dy;
       dirty.markers.push_back(m);
     }
-    for_each_connector(card, [&](u32 b) { update_connector_ends(b); });
-    index.update_item(card, card_items(), false, now_ns);
+    for (const u32 b : connectors_of(card))
+      update_connector_ends(b);
+    index.update_item(card, card_items(cards), false, now_ns);
     return true;
+  }
+
+  auto Scene2D::connectors_of(u32 card) const -> Vec<u32>
+  {
+    Vec<u32> found;
+    append_connectors(card, found);
+    return found;
+  }
+
+  auto Scene2D::append_connectors(u32 card, Vec<u32> &out) const -> void
+  {
+    if (static_cast<usize>(card) + 1u < card_adj_offset.size())
+    {
+      for (u32 k = card_adj_offset[card]; k < card_adj_offset[card + 1u]; ++k)
+      {
+        if (is_connector_live(card_adj[k]))
+          out.push_back(card_adj[k]);
+      }
+    }
+    if (const auto extra = card_adj_extra.get(card))
+    {
+      for (const u32 b : extra->get())
+      {
+        if (is_connector_live(b))
+          out.push_back(b);
+      }
+    }
   }
 
   auto Scene2D::hide_connector(u32 b) -> bool
@@ -413,14 +444,13 @@ namespace iavis
     if (!is_card_live(card))
       return nullopt;
 
-    Vec<u32> attached;
-    for_each_connector(card, [&](u32 b) { attached.push_back(b); });
+    Vec<u32> attached = connectors_of(card);
     for (const u32 b : attached)
       hide_connector(b);
 
     cards[card].flags |= CARD_FLAG_HIDDEN;
     dirty.cards.push_back(card);
-    index.update_item(card, card_items(), true, now_ns);
+    index.update_item(card, card_items(cards), true, now_ns);
     if (is_selected(card))
       prune_selection();
     return attached;
@@ -432,7 +462,7 @@ namespace iavis
       return false;
     cards[card].flags &= ~CARD_FLAG_HIDDEN;
     dirty.cards.push_back(card);
-    index.update_item(card, card_items(), true, now_ns);
+    index.update_item(card, card_items(cards), true, now_ns);
     return true;
   }
 
@@ -442,12 +472,12 @@ namespace iavis
   {
     if (b >= beziers.size())
       return;
-    Bezier2D &z = beziers[b];
+    const Bezier2D z = beziers[b];
     const bool on = is_connector_live(b) && (is_selected(z.src_card) || is_selected(z.dst_card));
     const u32 next = on ? (z.flags | BEZIER_FLAG_HIGHLIGHT) : (z.flags & ~BEZIER_FLAG_HIGHLIGHT);
     if (next == z.flags)
       return;
-    z.flags = next;
+    beziers[b].flags = next;
     dirty.beziers.push_back(b);
   }
 
@@ -455,20 +485,20 @@ namespace iavis
   {
     if (card >= cards.size())
       return;
-    u32 &flags = cards[card].flags;
+    const u32 flags = cards[card].flags;
     const u32 next = on ? (flags | CARD_FLAG_SELECTED) : (flags & ~CARD_FLAG_SELECTED);
     if (next == flags)
       return;
-    flags = next;
+    cards[card].flags = next;
     dirty.cards.push_back(card);
-    for_each_connector(card, [&](u32 b) { refresh_highlight(b); });
+    for (const u32 b : connectors_of(card))
+      refresh_highlight(b);
   }
 
   auto Scene2D::clear_selection() -> void
   {
-    for (u32 card : selection)
+    for (const u32 card : std::exchange(selection, Vec<u32>()))
       set_selected_flag(card, false);
-    selection.clear();
     primary = INVALID_INDEX;
   }
 
@@ -502,15 +532,13 @@ namespace iavis
 
   auto Scene2D::prune_selection() -> void
   {
-    usize keep = 0;
-    for (u32 card : selection)
+    for (const u32 card : std::exchange(selection, Vec<u32>()))
     {
       if (is_card_live(card))
-        selection[keep++] = card;
+        selection.push_back(card);
       else
         set_selected_flag(card, false);
     }
-    selection.resize(keep);
     if (!is_card_live(primary))
       primary = selection.empty() ? INVALID_INDEX : selection.back();
   }
@@ -519,7 +547,7 @@ namespace iavis
 
   auto Scene2D::pick_card(f32 wx, f32 wy) const -> u32
   {
-    return index.hit_test(wx, wy, card_items());
+    return index.hit_test(wx, wy, card_items(cards));
   }
 
   auto Scene2D::pick_connector(f32 wx, f32 wy, f32 threshold, const Aabb2D &search_box) const -> u32
@@ -551,12 +579,15 @@ namespace iavis
 
     // Large scenes: only connectors touching cards near the point.
     Vec<u32> near;
-    index.query_into(search_box, 4096, card_items(), near);
+    index.query_into(search_box, 4096, card_items(cards), near);
+    Vec<u32> attached;
     for (const u32 card : near)
     {
       if (is_card_live(card))
-        for_each_connector(card, test);
+        append_connectors(card, attached);
     }
+    for (const u32 b : attached)
+      test(b);
     return best;
   }
 

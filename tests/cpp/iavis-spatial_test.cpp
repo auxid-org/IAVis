@@ -8,6 +8,7 @@
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 #include <algorithm>
 
@@ -17,6 +18,8 @@ import iavis.spatial;
 
 using namespace au;
 using namespace iavis;
+
+AU_PROFILE(trusted, "the macros of auxid.test register tests before main");
 
 namespace
 {
@@ -126,7 +129,7 @@ namespace
 
     static auto items_of(Span<const Record> records) -> RectItems2D
     {
-      return RectItems2D(records, &Record::x, &Record::rgba, &Record::flags);
+      return RectItems2D::of<&Record::x, &Record::rgba, &Record::flags>(records);
     }
 
     static auto make_records(u32 count) -> Vec<Record>

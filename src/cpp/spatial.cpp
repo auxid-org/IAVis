@@ -13,6 +13,7 @@
 module;
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 #include <auxid/macros.hpp>
@@ -74,7 +75,7 @@ namespace iavis
       sorted.resize(entries.size());
       for (u32 shift = 0; shift < 32; shift += 8)
       {
-        u32 places[256]{};
+        std::array<u32, 256> places{};
         for (const MortonEntry &entry : entries)
           ++places[(entry.code >> shift) & 0xFFu];
         u32 sum = 0;
@@ -131,7 +132,7 @@ namespace iavis
 
   private:
       static constexpr u32 MAX_COUNT = 128;
-      u32 m_nodes[MAX_COUNT]{};
+      std::array<u32, MAX_COUNT> m_nodes{};
       u32 m_count{0};
     };
   } // namespace
@@ -192,6 +193,7 @@ namespace iavis
       u32 first{0};
       u32 count{0};
     };
+
     Vec<Part> parts;
     parts.push_back({.node = 0, .first = 0, .count = count});
     nodes.push_back(BvhNode{});
@@ -335,8 +337,7 @@ namespace iavis
         open.push_children(node);
         continue;
       }
-      const f32 density =
-          static_cast<f32>(node.total_items) * item_area / std::max(1.0f, box.width() * box.height());
+      const f32 density = static_cast<f32>(node.total_items) * item_area / std::max(1.0f, box.width() * box.height());
       out.push_back({
           .min_x = node.min_x,
           .min_y = node.min_y,

@@ -7,7 +7,6 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-
 // The canvas: compute shaders write the numbers of what is visible, and one indirect draw for each kind draws it.
 
 module;
@@ -21,9 +20,9 @@ module;
 #include <auxid/validator.hpp>
 
 #if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
-#define IAVIS_IS_WEBGPU 1
+#  define IAVIS_IS_WEBGPU 1
 #else
-#define IAVIS_IS_WEBGPU 0
+#  define IAVIS_IS_WEBGPU 0
 #endif
 
 module iavis.canvas2d;
@@ -39,9 +38,9 @@ import iaghi.utils;
 #endif
 
 #if IAVIS_IS_WEBGPU
-#include "../hpp/canvas2d_shaders_wgsl.hpp"
+#  include "../hpp/canvas2d_shaders_wgsl.hpp"
 #else
-#include "../hpp/canvas2d_shaders_glsl.hpp"
+#  include "../hpp/canvas2d_shaders_glsl.hpp"
 #endif
 
 namespace iavis
@@ -90,6 +89,7 @@ namespace iavis
       u32 output_is_srgb{0};
       u32 pad{0};
     };
+
     static_assert(sizeof(CameraData) == 112);
 
     struct OverlayWireData
@@ -103,6 +103,7 @@ namespace iavis
       u32 is_active{0};
       u32 pad{0};
     };
+
     static_assert(sizeof(OverlayWireData) == 32);
 
     // One indirect draw is four numbers, and there is one for each kind.
@@ -199,7 +200,7 @@ namespace iavis
     auto capacity_for(usize count, u32 least) -> u32
     {
       const u32 needed = static_cast<u32>(count);
-      return needed + std::clamp(needed / 8, least, 8192u);
+      return needed + std::min(std::max(needed / 8, least), 8192u);
     }
 
     auto remove_doubles(Vec<u32> &indices) -> void
@@ -292,8 +293,8 @@ namespace iavis
       const String code = String::format("{}\n{}", canvas2d_wgsl::COMMON_TYPES_WGSL, canvas2d_wgsl::CULL_COMPUTE_WGSL);
       const auto shader = AU_TRY(device.create_shader_from_wgsl(code, ShaderStage::Compute, source));
 #else
-      const String code = String::format("{}\n{}\n{}", canvas2d_glsl::COMMON_TYPES_GLSL,
-                                         canvas2d_glsl::CULL_BINDINGS_GLSL, source);
+      const String code =
+          String::format("{}\n{}\n{}", canvas2d_glsl::COMMON_TYPES_GLSL, canvas2d_glsl::CULL_BINDINGS_GLSL, source);
       const auto shader = AU_TRY(iaghi::utils::create_shader_from_glsl(device, code, ShaderStage::Compute));
 #endif
       const iaghi::BindingLayout layouts[] = {layout};
@@ -453,8 +454,8 @@ namespace iavis
       Buffers buffers;
       buffers.camera =
           AU_TRY(create_frame_buffer(device, sizeof(CameraData), BufferUsage::FrameBoundUniform, "camera"));
-      buffers.overlay_wire = AU_TRY(
-          create_frame_buffer(device, sizeof(OverlayWireData), BufferUsage::FrameBoundUniform, "overlay wire"));
+      buffers.overlay_wire =
+          AU_TRY(create_frame_buffer(device, sizeof(OverlayWireData), BufferUsage::FrameBoundUniform, "overlay wire"));
       buffers.clusters =
           AU_TRY(create_frame_buffer(device, static_cast<u64>(Canvas2D::MAX_CLUSTER_COUNT) * sizeof(Cluster2D),
                                      BufferUsage::FrameBoundStorage, "clusters"));
@@ -474,6 +475,81 @@ namespace iavis
           AU_TRY(create_visible_list(device, Canvas2D::MAX_VISIBLE_PRIMITIVE_COUNT, "visible primitives"));
       return buffers;
     }
+
+    template<typename T>
+    [[nodiscard]] auto send_all(iaghi::Device &device, StoredList &list, Span<const T> items, u32 spare,
+                                StringView name) -> Result<void>
+    {
+      const u32 capacity = capacity_for(items.size(), spare);
+      const auto buffer = AU_TRY(device.create_buffer({
+          .size = static_cast<u64>(capacity) * sizeof(T),
+          .usage = BufferUsage::StaticStorage | BufferUsage::TransferDst,
+          .data = iaghi::bytes_of(items),
+          .name = name,
+      }));
+      device.destroy_buffer(list.buffer);
+      list = {.buffer = buffer, .capacity = capacity};
+      return {};
+    }
+
+    // Shows a list and what is visible of it to the shaders that draw it.
+    [[nodiscard]] auto show_list(iaghi::Device &device, iaghi::DescriptorTable table, iaghi::Buffer list,
+                                 iaghi::Buffer visible) -> Result<void>
+    {
+      const DescriptorUpdate updates[] = {{.binding = 1, .buffer = list}, {.binding = 2, .buffer = visible}};
+      return device.update_descriptor_table(table, updates);
+    }
+
+    // Makes room in a list that is new in each picture, up to `most`.
+    template<typename T>
+    [[nodiscard]] auto grow(iaghi::Device &device, StoredList &list, usize count, u32 least, u32 most,
+                            iaghi::DescriptorTable table, StringView name) -> Result<void>
+    {
+      if (count <= list.capacity)
+        return {};
+      u32 capacity = std::max(list.capacity, least);
+      while (capacity < count && capacity < most)
+        capacity = std::min(capacity * 2, most);
+      if (capacity == list.capacity)
+        return {};
+
+      const auto buffer = AU_TRY(
+          create_frame_buffer(device, static_cast<u64>(capacity) * sizeof(T), BufferUsage::FrameBoundStorage, name));
+      // The last pictures may still use the table.
+      device.wait_idle();
+      const DescriptorUpdate updates[] = {{.binding = 1, .buffer = buffer}};
+      if (auto shown = device.update_descriptor_table(table, updates); shown.is_err())
+      {
+        device.destroy_buffer(buffer);
+        return fail(std::move(shown.unwrap_err()));
+      }
+      device.destroy_buffer(list.buffer);
+      list = {.buffer = buffer, .capacity = capacity};
+      return {};
+    }
+
+    // Puts the records that have changed into the patches, and notes where they go from there.
+    template<typename T>
+    [[nodiscard]] auto write_patches(iaghi::Device &device, iaghi::Buffer patches, iaghi::Buffer destination,
+                                     Span<const T> items, const Vec<u32> &changed, Vec<PendingCopy> &copies,
+                                     u64 &offset) -> Result<void>
+    {
+      for (const u32 index : changed)
+      {
+        if (index >= items.size())
+          continue;
+        AU_TRY_DISCARD(device.write_buffer(patches, iaghi::bytes_of(items[index]), offset));
+        copies.push_back({
+            .destination = destination,
+            .source_offset = offset,
+            .destination_offset = static_cast<u64>(index) * sizeof(T),
+            .size = sizeof(T),
+        });
+        offset += sizeof(T);
+      }
+      return {};
+    }
+
   } // namespace
 
   // -----------------------------------------------------------------------------
@@ -495,19 +571,9 @@ namespace iavis
     [[nodiscard]] auto show_lists() -> Result<void>;
     [[nodiscard]] auto add_atlas() -> Result<void>;
 
-    template<typename T> [[nodiscard]] auto send_all(StoredList &list, Span<const T> items, u32 spare, StringView name)
-        -> Result<void>;
     [[nodiscard]] auto send_scene(const Canvas2DSceneData &scene) -> Result<void>;
     [[nodiscard]] auto needs_all(const Canvas2DSceneData &scene) const -> bool;
 
-    // Makes room in a list that is new in each picture, up to `most`.
-    template<typename T>
-    [[nodiscard]] auto grow(StoredList &list, usize count, u32 least, u32 most, iaghi::DescriptorTable table,
-                            StringView name) -> Result<void>;
-
-    template<typename T>
-    [[nodiscard]] auto write_patches(const StoredList &list, Span<const T> items, const Vec<u32> &changed, u64 &offset)
-        -> Result<void>;
     auto cull(iaghi::Frame &frame, const CameraData &camera) const -> void;
     auto draw_lists(iaghi::Frame &frame, const CameraData &camera, LodLevel lod, u32 cluster_count,
                     u32 glyph_count) const -> void;
@@ -539,9 +605,9 @@ namespace iavis
     state.buffers = AU_TRY(create_buffers(state.device));
     AU_TRY_DISCARD(state.fill_tables());
     AU_TRY_DISCARD(state.add_atlas());
-    AU_TRY_DISCARD(state.grow<GlyphQuad>(state.glyphs, 1, 65536, MAX_GLYPH_COUNT, state.tables.text, "glyphs"));
-    AU_TRY_DISCARD(state.grow<Primitive2D>(state.overlay_primitives, 1, 256, MAX_OVERLAY_PRIMITIVE_COUNT,
-                                           state.tables.overlay_primitives, "overlay primitives"));
+    AU_TRY_DISCARD(grow<GlyphQuad>(state.device, state.glyphs, 1, 65536, MAX_GLYPH_COUNT, state.tables.text, "glyphs"));
+    AU_TRY_DISCARD(grow<Primitive2D>(state.device, state.overlay_primitives, 1, 256, MAX_OVERLAY_PRIMITIVE_COUNT,
+                                     state.tables.overlay_primitives, "overlay primitives"));
     return state;
   }
 
@@ -549,8 +615,8 @@ namespace iavis
   {
     const DescriptorUpdate camera[] = {{.binding = 0, .buffer = buffers.camera}};
     const iaghi::DescriptorTable all[] = {
-        tables.cull,  tables.grid,    tables.clusters,   tables.overlay_primitives, tables.beziers,
-        tables.cards, tables.markers, tables.primitives, tables.text,               tables.overlay_wire,
+        tables.cull,    tables.grid,       tables.clusters, tables.overlay_primitives, tables.beziers, tables.cards,
+        tables.markers, tables.primitives, tables.text,     tables.overlay_wire,
     };
     for (const iaghi::DescriptorTable table : all)
       AU_TRY_DISCARD(device.update_descriptor_table(table, camera));
@@ -587,29 +653,14 @@ namespace iavis
   // Sending the scene
   // -----------------------------------------------------------------------------
 
-  template<typename T>
-  auto Canvas2D::State::send_all(StoredList &list, Span<const T> items, u32 spare, StringView name) -> Result<void>
-  {
-    const u32 capacity = capacity_for(items.size(), spare);
-    const auto buffer = AU_TRY(device.create_buffer({
-        .size = static_cast<u64>(capacity) * sizeof(T),
-        .usage = BufferUsage::StaticStorage | BufferUsage::TransferDst,
-        .data = iaghi::bytes_of(items),
-        .name = name,
-    }));
-    device.destroy_buffer(list.buffer);
-    list = {.buffer = buffer, .capacity = capacity};
-    return {};
-  }
-
   auto Canvas2D::State::send_scene(const Canvas2DSceneData &scene) -> Result<void>
   {
     // If something fails, all is sent again the next time.
     generation = nullopt;
-    AU_TRY_DISCARD(send_all(cards, scene.cards, 256, "cards"));
-    AU_TRY_DISCARD(send_all(markers, scene.markers, 1024, "markers"));
-    AU_TRY_DISCARD(send_all(beziers, scene.beziers, 512, "beziers"));
-    AU_TRY_DISCARD(send_all(primitives, scene.primitives, scene.primitives.empty() ? 2 : 256, "primitives"));
+    AU_TRY_DISCARD(send_all(device, cards, scene.cards, 256, "cards"));
+    AU_TRY_DISCARD(send_all(device, markers, scene.markers, 1024, "markers"));
+    AU_TRY_DISCARD(send_all(device, beziers, scene.beziers, 512, "beziers"));
+    AU_TRY_DISCARD(send_all(device, primitives, scene.primitives, scene.primitives.empty() ? 2 : 256, "primitives"));
     AU_TRY_DISCARD(show_lists());
     generation = scene.generation;
     return {};
@@ -626,14 +677,10 @@ namespace iavis
     };
     AU_TRY_DISCARD(device.update_descriptor_table(tables.cull, culled));
 
-    const auto show = [&](iaghi::DescriptorTable table, const StoredList &list, iaghi::Buffer visible) -> Result<void> {
-      const DescriptorUpdate updates[] = {{.binding = 1, .buffer = list.buffer}, {.binding = 2, .buffer = visible}};
-      return device.update_descriptor_table(table, updates);
-    };
-    AU_TRY_DISCARD(show(tables.cards, cards, buffers.visible_cards));
-    AU_TRY_DISCARD(show(tables.markers, markers, buffers.visible_markers));
-    AU_TRY_DISCARD(show(tables.beziers, beziers, buffers.visible_beziers));
-    return show(tables.primitives, primitives, buffers.visible_primitives);
+    AU_TRY_DISCARD(show_list(device, tables.cards, cards.buffer, buffers.visible_cards));
+    AU_TRY_DISCARD(show_list(device, tables.markers, markers.buffer, buffers.visible_markers));
+    AU_TRY_DISCARD(show_list(device, tables.beziers, beziers.buffer, buffers.visible_beziers));
+    return show_list(device, tables.primitives, primitives.buffer, buffers.visible_primitives);
   }
 
   auto Canvas2D::State::needs_all(const Canvas2DSceneData &scene) const -> bool
@@ -643,83 +690,57 @@ namespace iavis
            scene.primitives.size() > primitives.capacity;
   }
 
-  template<typename T>
-  auto Canvas2D::State::grow(StoredList &list, usize count, u32 least, u32 most, iaghi::DescriptorTable table,
-                             StringView name) -> Result<void>
-  {
-    if (count <= list.capacity)
-      return {};
-    u32 capacity = std::max(list.capacity, least);
-    while (capacity < count && capacity < most)
-      capacity = std::min(capacity * 2, most);
-    if (capacity == list.capacity)
-      return {};
-
-    const auto buffer = AU_TRY(create_frame_buffer(device, static_cast<u64>(capacity) * sizeof(T),
-                                                   BufferUsage::FrameBoundStorage, name));
-    // The last pictures may still use the table.
-    device.wait_idle();
-    const DescriptorUpdate updates[] = {{.binding = 1, .buffer = buffer}};
-    if (auto shown = device.update_descriptor_table(table, updates); shown.is_err())
-    {
-      device.destroy_buffer(buffer);
-      return fail(std::move(shown.unwrap_err()));
-    }
-    device.destroy_buffer(list.buffer);
-    list = {.buffer = buffer, .capacity = capacity};
-    return {};
-  }
-
-  // Puts the records that have changed into the patches, and notes where they go from there.
-  template<typename T>
-  auto Canvas2D::State::write_patches(const StoredList &list, Span<const T> items, const Vec<u32> &changed, u64 &offset)
-      -> Result<void>
-  {
-    for (const u32 index : changed)
-    {
-      if (index >= items.size())
-        continue;
-      AU_TRY_DISCARD(device.write_buffer(buffers.patches, iaghi::bytes_of(items[index]), offset));
-      copies.push_back({
-          .destination = list.buffer,
-          .source_offset = offset,
-          .destination_offset = static_cast<u64>(index) * sizeof(T),
-          .size = sizeof(T),
-      });
-      offset += sizeof(T);
-    }
-    return {};
-  }
-
   // -----------------------------------------------------------------------------
   // Drawing
   // -----------------------------------------------------------------------------
 
+  namespace
+  {
+    auto use_pipeline(iaghi::Frame &frame, iaghi::Pipeline pipeline, iaghi::DescriptorTable table) -> void
+    {
+      frame.bind_pipeline(pipeline);
+      frame.bind_descriptor_table(0, table);
+    }
+
+    // `count` is how many things there are to look at.
+    auto run_for(iaghi::Frame &frame, iaghi::Pipeline pipeline, iaghi::DescriptorTable table, u32 count) -> void
+    {
+      if (count == 0)
+        return;
+      use_pipeline(frame, pipeline, table);
+      frame.dispatch((count + GROUP_SIZE - 1) / GROUP_SIZE);
+    }
+
+    // `offset` says which of the draws it is.
+    auto draw_visible(iaghi::Frame &frame, iaghi::Pipeline pipeline, iaghi::DescriptorTable table, iaghi::Buffer draws,
+                      u64 offset) -> void
+    {
+      use_pipeline(frame, pipeline, table);
+      frame.draw_indirect(draws, offset, 1, DRAW_SIZE);
+    }
+  } // namespace
+
   auto Canvas2D::State::cull(iaghi::Frame &frame, const CameraData &camera) const -> void
   {
     using enum iaghi::ResourceState;
-    const auto run = [&](iaghi::Pipeline pipeline, u32 group_count) {
-      frame.bind_pipeline(pipeline);
-      frame.bind_descriptor_table(0, tables.cull);
-      frame.dispatch(group_count);
-    };
-    const auto run_for = [&](iaghi::Pipeline pipeline, u32 count) {
-      if (count > 0)
-        run(pipeline, (count + GROUP_SIZE - 1) / GROUP_SIZE);
-    };
     const iaghi::BufferBarrier between[] = {{.buffer = buffers.draws, .before = GeneralWrite, .after = GeneralWrite}};
 
-    run(pipelines.reset_draws, 1);
+    use_pipeline(frame, pipelines.reset_draws, tables.cull);
+    frame.dispatch(1);
     frame.barrier(between);
-    run_for(pipelines.cull_cards, camera.card_count);
-    run_for(pipelines.cull_beziers, camera.bezier_count);
-    run_for(pipelines.cull_primitives, camera.prim_count);
+    run_for(frame, pipelines.cull_cards, tables.cull, camera.card_count);
+    run_for(frame, pipelines.cull_beziers, tables.cull, camera.bezier_count);
+    run_for(frame, pipelines.cull_primitives, tables.cull, camera.prim_count);
     frame.barrier(between);
-    run(pipelines.clamp_draws, 1);
+    use_pipeline(frame, pipelines.clamp_draws, tables.cull);
+    frame.dispatch(1);
 
     const iaghi::BufferBarrier after[] = {
-        {.buffer = buffers.draws},           {.buffer = buffers.visible_cards},      {.buffer = buffers.visible_markers},
-        {.buffer = buffers.visible_beziers}, {.buffer = buffers.visible_primitives},
+        {.buffer = buffers.draws},
+        {.buffer = buffers.visible_cards},
+        {.buffer = buffers.visible_markers},
+        {.buffer = buffers.visible_beziers},
+        {.buffer = buffers.visible_primitives},
     };
     frame.barrier(after);
   }
@@ -727,37 +748,28 @@ namespace iavis
   auto Canvas2D::State::draw_lists(iaghi::Frame &frame, const CameraData &camera, LodLevel lod, u32 cluster_count,
                                    u32 glyph_count) const -> void
   {
-    const auto use = [&](iaghi::Pipeline pipeline, iaghi::DescriptorTable table) {
-      frame.bind_pipeline(pipeline);
-      frame.bind_descriptor_table(0, table);
-    };
-    const auto draw_visible = [&](iaghi::Pipeline pipeline, iaghi::DescriptorTable table, u64 offset) {
-      use(pipeline, table);
-      frame.draw_indirect(buffers.draws, offset, 1, DRAW_SIZE);
-    };
-
     if (lod == LodLevel::Clusters)
     {
       if (cluster_count > 0)
       {
-        use(pipelines.clusters, tables.clusters);
+        use_pipeline(frame, pipelines.clusters, tables.clusters);
         frame.draw(6, cluster_count);
       }
       return;
     }
     if (camera.bezier_count > 0)
-      draw_visible(pipelines.beziers, tables.beziers, BEZIER_DRAW);
+      draw_visible(frame, pipelines.beziers, tables.beziers, buffers.draws, BEZIER_DRAW);
     if (camera.prim_count > 0)
-      draw_visible(pipelines.primitives, tables.primitives, PRIMITIVE_DRAW);
+      draw_visible(frame, pipelines.primitives, tables.primitives, buffers.draws, PRIMITIVE_DRAW);
     if (camera.card_count > 0)
-      draw_visible(pipelines.cards, tables.cards, CARD_DRAW);
+      draw_visible(frame, pipelines.cards, tables.cards, buffers.draws, CARD_DRAW);
     if (lod != LodLevel::Full)
       return;
     if (camera.card_count > 0)
-      draw_visible(pipelines.markers, tables.markers, MARKER_DRAW);
+      draw_visible(frame, pipelines.markers, tables.markers, buffers.draws, MARKER_DRAW);
     if (glyph_count > 0)
     {
-      use(pipelines.text, tables.text);
+      use_pipeline(frame, pipelines.text, tables.text);
       frame.draw(6, glyph_count);
     }
   }
@@ -818,13 +830,9 @@ namespace iavis
     // The background is a color for the screen, and an sRGB image takes linear ones.
     auto background_of(const Canvas2DFrameParams &params, bool output_is_srgb) -> iaghi::ColorAttachment
     {
-      iaghi::ColorAttachment screen;
-      for (usize i = 0; i < 4; ++i)
-      {
-        const bool is_converted = output_is_srgb && i < 3;
-        screen.clear_color[i] = is_converted ? srgb_to_linear(params.background[i]) : params.background[i];
-      }
-      return screen;
+      const auto channel = [&](f32 value) { return output_is_srgb ? srgb_to_linear(value) : value; };
+      const auto &color = params.background;
+      return {.clear_color = {channel(color[0]), channel(color[1]), channel(color[2]), color[3]}};
     }
   } // namespace
 
@@ -832,8 +840,6 @@ namespace iavis
       -> Result<bool>
   {
     State &state = *m_state;
-    iaghi::Device &device = state.device;
-
     remove_doubles(dirty.cards);
     remove_doubles(dirty.markers);
     remove_doubles(dirty.beziers);
@@ -844,16 +850,19 @@ namespace iavis
       dirty.clear();
     }
 
+    iaghi::Device &device = state.device;
     const bool has_text = params.lod == LodLevel::Full;
     const bool has_clusters = params.lod == LodLevel::Clusters;
-    const auto clusters = params.clusters.first(has_clusters ? std::min<usize>(params.clusters.size(), MAX_CLUSTER_COUNT) : 0);
+    const auto clusters =
+        params.clusters.first(has_clusters ? std::min<usize>(params.clusters.size(), MAX_CLUSTER_COUNT) : 0);
     const auto glyphs = params.glyphs.first(has_text ? std::min<usize>(params.glyphs.size(), MAX_GLYPH_COUNT) : 0);
-    const auto overlays = params.overlay_primitives.first(
-        std::min<usize>(params.overlay_primitives.size(), MAX_OVERLAY_PRIMITIVE_COUNT));
-    AU_TRY_DISCARD(state.grow<GlyphQuad>(state.glyphs, glyphs.size(), 65536, MAX_GLYPH_COUNT, state.tables.text,
-                                         "glyphs"));
-    AU_TRY_DISCARD(state.grow<Primitive2D>(state.overlay_primitives, overlays.size(), 256, MAX_OVERLAY_PRIMITIVE_COUNT,
-                                           state.tables.overlay_primitives, "overlay primitives"));
+    const auto overlays =
+        params.overlay_primitives.first(std::min<usize>(params.overlay_primitives.size(), MAX_OVERLAY_PRIMITIVE_COUNT));
+    AU_TRY_DISCARD(
+        grow<GlyphQuad>(device, state.glyphs, glyphs.size(), 65536, MAX_GLYPH_COUNT, state.tables.text, "glyphs"));
+    AU_TRY_DISCARD(grow<Primitive2D>(device, state.overlay_primitives, overlays.size(), 256,
+                                     MAX_OVERLAY_PRIMITIVE_COUNT, state.tables.overlay_primitives,
+                                     "overlay primitives"));
 
     auto begun = AU_TRY(device.begin_frame());
     if (!begun.has_value())
@@ -863,10 +872,14 @@ namespace iavis
     // Now the GPU is done with this frame's part of the buffers.
     state.copies.clear();
     u64 patch_offset = MAX_PATCH_SIZE * frame.index();
-    AU_TRY_DISCARD(state.write_patches(state.cards, scene.cards, dirty.cards, patch_offset));
-    AU_TRY_DISCARD(state.write_patches(state.markers, scene.markers, dirty.markers, patch_offset));
-    AU_TRY_DISCARD(state.write_patches(state.beziers, scene.beziers, dirty.beziers, patch_offset));
-    AU_TRY_DISCARD(state.write_patches(state.primitives, scene.primitives, dirty.primitives, patch_offset));
+    AU_TRY_DISCARD(write_patches(device, state.buffers.patches, state.cards.buffer, scene.cards, dirty.cards,
+                                 state.copies, patch_offset));
+    AU_TRY_DISCARD(write_patches(device, state.buffers.patches, state.markers.buffer, scene.markers, dirty.markers,
+                                 state.copies, patch_offset));
+    AU_TRY_DISCARD(write_patches(device, state.buffers.patches, state.beziers.buffer, scene.beziers, dirty.beziers,
+                                 state.copies, patch_offset));
+    AU_TRY_DISCARD(write_patches(device, state.buffers.patches, state.primitives.buffer, scene.primitives,
+                                 dirty.primitives, state.copies, patch_offset));
 
     const bool output_is_srgb = is_srgb(device.screen_format());
     const CameraData camera = camera_data_of(scene, params, output_is_srgb);
@@ -897,22 +910,19 @@ namespace iavis
     frame.begin_render_pass({.colors = screen, .depth = iaghi::DepthAttachment{}});
     if (params.has_grid)
     {
-      frame.bind_pipeline(state.pipelines.grid);
-      frame.bind_descriptor_table(0, state.tables.grid);
+      use_pipeline(frame, state.pipelines.grid, state.tables.grid);
       frame.draw(3);
     }
     state.draw_lists(frame, camera, params.lod, static_cast<u32>(clusters.size()), static_cast<u32>(glyphs.size()));
     if (!overlays.empty())
     {
-      frame.bind_pipeline(state.pipelines.overlay_primitives);
-      frame.bind_descriptor_table(0, state.tables.overlay_primitives);
+      use_pipeline(frame, state.pipelines.overlay_primitives, state.tables.overlay_primitives);
       frame.draw(6, static_cast<u32>(overlays.size()));
     }
     if (params.overlay_wire.has_value())
     {
       // 32 pieces of two triangles.
-      frame.bind_pipeline(state.pipelines.overlay_wire);
-      frame.bind_descriptor_table(0, state.tables.overlay_wire);
+      use_pipeline(frame, state.pipelines.overlay_wire, state.tables.overlay_wire);
       frame.draw(32 * 6);
     }
     frame.end_render_pass();
@@ -932,7 +942,7 @@ namespace iavis
 
   namespace
   {
-    auto device_options_of(const Canvas2DOptions &AU_IN(a) options) -> iaghi::DeviceOptions AU_IN(a)
+    auto device_options_of(const Canvas2DOptions AU_IN(a) & options) -> iaghi::DeviceOptions AU_IN(a)
     {
       return {
           .app_name = options.app_name,

@@ -8,6 +8,9 @@
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
+
+#include <algorithm>
 
 import auxid;
 import auxid.test;
@@ -16,6 +19,8 @@ import iavis.text;
 
 using namespace au;
 using namespace iavis;
+
+AU_PROFILE(trusted, "the macros of auxid.test register tests before main");
 
 namespace
 {
@@ -61,18 +66,15 @@ namespace
       if (!check_eq(s.beziers[0].src_card, 0u, "src card from marker owner") ||
           !check_eq(s.beziers[0].dst_card, 1u, "dst card from marker owner"))
         return false;
-      u32 n = 0;
-      s.for_each_connector(1u, [&](u32) { ++n; });
-      if (!check_eq(n, 2u, "middle card touches both connectors"))
+      if (!check_eq(s.connectors_of(1u).size(), usize(2), "middle card touches both connectors"))
         return false;
       if (!check((s.markers[1].marker_flags & MARKER_FLAG_CONNECTED) != 0u, "linked marker lit") ||
           !check((s.markers[0].marker_flags & MARKER_FLAG_CONNECTED) == 0u, "free marker dark"))
         return false;
       // A connector added after finalize is linked incrementally.
       const u32 late = s.add_connector(5u, 0u, 0xFFFFFFFFu);
-      n = 0;
-      s.for_each_connector(0u, [&](u32 b) { n += (b == late) ? 1u : 0u; });
-      return check_eq(n, 1u, "late connector reachable from card 0") &&
+      const Vec<u32> attached = s.connectors_of(0u);
+      return check_eq(std::ranges::count(attached, late), std::ptrdiff_t(1), "late connector reachable from card 0") &&
              check((s.markers[0].marker_flags & MARKER_FLAG_CONNECTED) != 0u, "late link lights marker");
     }
 
@@ -127,7 +129,8 @@ namespace
             !check_eq(f & ~CARD_SHAPE_MASK, others, "other bits kept"))
           return false;
       }
-      if (!check(card_shape(with_card_shape(with_card_shape(0u, CardShape2D::Note), CardShape2D::Tag)) == CardShape2D::Tag,
+      if (!check(card_shape(with_card_shape(with_card_shape(0u, CardShape2D::Note), CardShape2D::Tag)) ==
+                     CardShape2D::Tag,
                  "replacing a shape"))
         return false;
 
@@ -141,7 +144,8 @@ namespace
         s.restore_connector(b);
       s.select_only(1u);
       s.toggle_selected(1u);
-      return check(card_shape(s.cards[1].flags) == CardShape2D::Chamfer, "shape survives hide, restore and selection") &&
+      return check(card_shape(s.cards[1].flags) == CardShape2D::Chamfer,
+                   "shape survives hide, restore and selection") &&
              check((s.beziers[0].flags & BEZIER_FLAG_RAIL) != 0u, "rail survives hide, restore and highlight") &&
              check(card_shape(s.cards[0].flags) == CardShape2D::Panel, "default shape is Panel");
     }
@@ -193,15 +197,16 @@ namespace
       if (!check_eq(s.pick_card(950.0f, 30.0f), c, "pending card pickable"))
         return false;
       Vec<u32> vis;
-      s.index.query_into(Aabb2D{850.0f, -10.0f, 1050.0f, 70.0f}, 16u, s.card_items(), vis);
+      s.index.query_into(Aabb2D{850.0f, -10.0f, 1050.0f, 70.0f}, 16u, iavis::card_items(s.cards), vis);
       if (!check_eq(vis.size(), usize(1), "pending card in frustum query"))
         return false;
-      if (!check_not(s.index.rebuild_if_due(s.card_items(), 4u, false, 0u), "not idle yet (time before the change)"))
+      if (!check_not(s.index.rebuild_if_due(iavis::card_items(s.cards), 4u, false, 0u),
+                     "not idle yet (time before the change)"))
         return false;
-      if (!check_not(s.index.rebuild_if_due(s.card_items(), 4u, true, time::monotonic_ns() + 10 * t),
+      if (!check_not(s.index.rebuild_if_due(iavis::card_items(s.cards), 4u, true, time::monotonic_ns() + 10 * t),
                      "interaction postpones"))
         return false;
-      if (!check(s.index.rebuild_if_due(s.card_items(), 4u, false, time::monotonic_ns() + 10 * t),
+      if (!check(s.index.rebuild_if_due(iavis::card_items(s.cards), 4u, false, time::monotonic_ns() + 10 * t),
                  "rebuild once idle"))
         return false;
       return check(s.index.pending_items().empty() && s.index.in_tree(c), "card folded into the tree");
@@ -211,31 +216,39 @@ namespace
     {
       TextRunCache cache;
       Vec<GlyphQuad> out;
-      u32 layouts = 0;
-      auto layout = [&](f32 ox, f32 oy, Vec<GlyphQuad> &dst) {
-        ++layouts;
-        append_text("Hello", ox + 5.0f, oy + 10.0f, {.font_size = 12.0f, .owner_id = 7}, dst);
+      const auto append = [&](u64 key, f32 x, u32 max_glyph_count) {
+        out.clear();
+        if (!cache.has(7u, key))
+        {
+          Vec<GlyphQuad> glyphs;
+          append_text("Hello", 5.0f, 10.0f, {.font_size = 12.0f, .owner_id = 7}, glyphs);
+          cache.keep(7u, key, glyphs);
+        }
+        cache.append(7u, x, 100.0f, max_glyph_count, out);
       };
       cache.begin_frame(1u);
-      cache.append(7u, 42u, 100.0f, 100.0f, 4096u, out, layout);
+      append(42u, 100.0f, 4096u);
       const f32 first_x = out[0].x;
-      out.clear();
+      if (!check_eq(cache.miss_count(), 1u, "the first time it is laid out"))
+        return false;
       cache.begin_frame(1u);
-      cache.append(7u, 42u, 130.0f, 100.0f, 4096u, out, layout);
-      if (!check_eq(layouts, 1u, "moved owner reuses the run") || !check_approx(out[0].x, first_x + 30.0f, "shifted"))
+      append(42u, 130.0f, 4096u);
+      if (!check_eq(cache.miss_count(), 0u, "moved owner reuses the run") ||
+          !check_eq(cache.hit_count(), 1u, "and it is counted") || !check_approx(out[0].x, first_x + 30.0f, "shifted"))
         return false;
-      out.clear();
-      cache.append(7u, 43u, 130.0f, 100.0f, 4096u, out, layout);
-      if (!check_eq(layouts, 2u, "new key lays out again"))
+      append(43u, 130.0f, 4096u);
+      if (!check_eq(cache.miss_count(), 1u, "new key lays out again") ||
+          !check_eq(out.size(), usize(5), "only the new run"))
         return false;
-      out.clear();
-      cache.append(7u, 43u, 130.0f, 100.0f, 3u, out, layout);
+      append(43u, 130.0f, 3u);
       if (!check_eq(out.size(), usize(3), "cap respected"))
         return false;
       cache.begin_frame(2u);
+      if (!check(!cache.has(7u, 43u), "new generation drops runs"))
+        return false;
       out.clear();
-      cache.append(7u, 43u, 130.0f, 100.0f, 4096u, out, layout);
-      return check_eq(layouts, 3u, "new generation drops runs");
+      cache.append(7u, 0.0f, 0.0f, 4096u, out);
+      return check(out.empty(), "nothing is added for an unknown owner");
     }
   };
 

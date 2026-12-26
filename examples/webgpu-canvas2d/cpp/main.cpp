@@ -141,14 +141,18 @@ namespace
     const Card2D &c = a.scene.cards[idx];
     // The label only depends on the index and the error flag, so that is the cache key.
     const u64 key = (static_cast<u64>(idx) << 1u) | ((c.flags & CARD_FLAG_ERROR) != 0u ? 1u : 0u);
-    a.text.append(idx, key, c.x, c.y, MAX_GLYPHS, a.glyphs, [&](f32 x, f32 y, Vec<GlyphQuad> &out) {
+    if (!a.text.has(idx, key))
+    {
       const u32 gray = rgba(220, 220, 220);
-      append_text(String::format("Card {}", idx), x + 12.0f, y + 14.0f,
-                  {.font_size = 13.0f, .max_width = CARD_W - 24.0f, .owner_id = idx}, out);
-      append_text("in", x + 26.0f, y + PORT_Y, {.font_size = 10.5f, .rgba = gray, .owner_id = idx}, out);
-      append_text("out", x + CARD_W - 26.0f, y + PORT_Y,
-                  {.font_size = 10.5f, .rgba = gray, .align = TextAlign::Right, .owner_id = idx}, out);
-    });
+      Vec<GlyphQuad> label;
+      append_text(String::format("Card {}", idx), 12.0f, 14.0f,
+                  {.font_size = 13.0f, .max_width = CARD_W - 24.0f, .owner_id = idx}, label);
+      append_text("in", 26.0f, PORT_Y, {.font_size = 10.5f, .rgba = gray, .owner_id = idx}, label);
+      append_text("out", CARD_W - 26.0f, PORT_Y,
+                  {.font_size = 10.5f, .rgba = gray, .align = TextAlign::Right, .owner_id = idx}, label);
+      a.text.keep(idx, key, label);
+    }
+    a.text.append(idx, c.x, c.y, MAX_GLYPHS, a.glyphs);
   }
 
   auto frame() -> void
@@ -156,7 +160,7 @@ namespace
     App &a = *g_app;
     Scene2D &s = a.scene;
     // Fold added / hidden cards into a fresh BVH once edits settle (never mid-drag).
-    s.index.rebuild_if_due(s.card_items(), s.card_count(), a.dragging, time::monotonic_ns());
+    s.index.rebuild_if_due(iavis::card_items(s.cards), s.card_count(), a.dragging, time::monotonic_ns());
 
     const LodLevel lod = a.camera.lod_level();
     const Aabb2D frustum = a.camera.visible_bounds(24.0f);
@@ -165,13 +169,13 @@ namespace
     a.text.begin_frame(a.generation);
     if (lod == LodLevel::Full)
     {
-      s.index.query_into(frustum, 2000u, s.card_items(), a.visible);
+      s.index.query_into(frustum, 2000u, iavis::card_items(s.cards), a.visible);
       for (u32 idx : a.visible)
         emit_labels(idx);
     }
     else if (lod == LodLevel::Clusters)
     {
-      s.index.clusters_into(frustum, a.camera.zoom, 18.0f, Canvas2D::MAX_CLUSTER_COUNT, s.card_items(), a.clusters);
+      s.index.clusters_into(frustum, a.camera.zoom, 18.0f, Canvas2D::MAX_CLUSTER_COUNT, iavis::card_items(s.cards), a.clusters);
     }
 
     const Canvas2DSceneData scene{

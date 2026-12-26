@@ -21,6 +21,30 @@ jobs:
       - name: AI-Human-Map.md is up to date
         run: python3 tools/authorship_map.py --check
 
+  strict:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies and Clang 23
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxfixes-dev libwayland-dev libxkbcommon-dev libxss-dev libxtst-dev libvulkan-dev
+          wget https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+
+      - name: Install the auxid command
+        run: curl -fsSL --retry 5 --retry-all-errors https://raw.githubusercontent.com/auxid-org/auxid-cli/main/install.sh | sh
+
+      - name: Validate
+        run: PATH="$HOME/.auxid/bin:/usr/lib/llvm-23/bin:$PATH" auxid validate
+
   build-linux:
     runs-on: ubuntu-24.04
     permissions:
@@ -38,7 +62,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxfixes-dev libwayland-dev libxkbcommon-dev libxss-dev libxtst-dev libvulkan-dev mesa-vulkan-drivers
+          sudo apt-get install -y ninja-build libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libxext-dev libxfixes-dev libwayland-dev libxkbcommon-dev libxss-dev libxtst-dev libvulkan-dev mesa-vulkan-drivers vulkan-validationlayers
 
       - name: Install Clang ${{ matrix.clang }}
         run: |

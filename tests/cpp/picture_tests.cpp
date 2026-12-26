@@ -17,6 +17,7 @@
 #include <utility>
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 import auxid;
 import auxid.test;
@@ -25,6 +26,8 @@ import iavis;
 
 using namespace au;
 using namespace iamath;
+
+AU_PROFILE(trusted, "it registers tests before main, and they draw with a driver that they find or skip");
 
 namespace
 {
@@ -162,8 +165,9 @@ namespace
     AU_TRY_DISCARD(expect(dark * 2 < bright, "it is not much darker under the box"));
 
     // The floor casts none on itself.
-    for (f32 x = 1.5f; x < 2.5f; x += 0.01f)
+    for (u32 step = 0; step < 100; ++step)
     {
+      const f32 x = 1.5f + 0.01f * static_cast<f32>(step);
       const i32 red = picture.red_at(view.projection, view.view, vec3(x, 0.0f, 0.3f));
       AU_TRY_DISCARD(expect(red * 2 > bright, "the floor has spots"));
     }

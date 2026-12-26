@@ -12,6 +12,7 @@
 #include <utility>
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 import auxid;
 import auxid.test;
@@ -19,6 +20,8 @@ import iavis.canvas2d;
 
 using namespace au;
 using namespace iavis;
+
+AU_PROFILE(trusted, "it registers tests before main, and they draw with a driver that they find or skip");
 
 namespace
 {
@@ -243,7 +246,7 @@ namespace
     AU_TRY_DISCARD(expect(!easel.at(60, 60).is_dark(), "the simple card is missing"));
 
     Vec<Cluster2D> clusters;
-    scene.index.clusters_into(easel.params.camera.visible_bounds(), 1.0f, 18.0f, 100, scene.card_items(), clusters);
+    scene.index.clusters_into(easel.params.camera.visible_bounds(), 1.0f, 18.0f, 100, iavis::card_items(scene.cards), clusters);
     easel.params.lod = LodLevel::Clusters;
     easel.params.clusters = clusters;
     AU_TRY_DISCARD(easel.draw(data(), scene.dirty));

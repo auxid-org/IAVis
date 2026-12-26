@@ -41,6 +41,10 @@ export namespace iavis
 
   [[nodiscard]] constexpr auto parse_hex_digit(char c) -> i32
   {
+    AU_EXAMPLE(parse_hex_digit('7') == 7);
+    AU_EXAMPLE(parse_hex_digit('c') == 12);
+    AU_EXAMPLE(parse_hex_digit('F') == 15);
+    AU_EXAMPLE(parse_hex_digit('g') == -1);
     if (c >= '0' && c <= '9')
       return c - '0';
     if (c >= 'a' && c <= 'f')
@@ -53,6 +57,11 @@ export namespace iavis
   // "#RRGGBB", "#RRGGBBAA" or "#RGB", also without the "#". Nothing if it is none of them.
   [[nodiscard]] constexpr auto parse_hex_color(StringView text) -> Option<u32>
   {
+    AU_EXAMPLE(parse_hex_color("#FF8000").value_or(0) == pack_rgba8(255, 128, 0));
+    AU_EXAMPLE(parse_hex_color("ff800040").value_or(0) == pack_rgba8(255, 128, 0, 64));
+    AU_EXAMPLE(parse_hex_color("#f80").value_or(0) == pack_rgba8(255, 136, 0));
+    AU_EXAMPLE(!parse_hex_color("#ff80").has_value());
+    AU_EXAMPLE(!parse_hex_color("#ggg").has_value());
     if (!text.empty() && text[0] == '#')
       text = text.substr(1);
     const bool is_short = text.size() == 3;
@@ -330,25 +339,30 @@ export namespace iavis
 public:
     RectItems2D() = default;
 
-    // `x` is the first of four numbers in a record: x, y, width and height.
-    template<typename Record>
-      requires(std::is_standard_layout_v<Record> && std::is_trivially_copyable_v<Record>)
-    RectItems2D(Span<const Record> AU_IN(a) records, f32 Record::*x, u32 Record::*rgba, u32 Record::*flags)
+    // For example RectItems2D::of<&Card2D::x, &Card2D::header_rgba, &Card2D::flags>(cards). `x` is the first of four
+    // numbers in a record: x, y, width and height.
+    template<auto x, auto rgba, auto flags, typename Record>
+      requires(std::is_standard_layout_v<Record> && std::is_trivially_copyable_v<Record> &&
+               std::is_same_v<decltype(x), f32 Record::*> && std::is_same_v<decltype(rgba), u32 Record::*> &&
+               std::is_same_v<decltype(flags), u32 Record::*>)
+    [[nodiscard]] static auto of(Span<const Record> AU_IN(b) records) -> RectItems2D AU_IN(b)
     {
+      RectItems2D items;
       AU_TRUSTED("the records are there as long as this, and all three are members of them")
       {
         if (records.empty())
-          return;
+          return items;
         const Record &first = records[0];
-        m_base = reinterpret_cast<const u8 *>(&first);
-        m_stride = sizeof(Record);
-        m_count = static_cast<u32>(records.size());
-        m_rect_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*x)) - m_base);
-        m_rgba_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*rgba)) - m_base);
-        m_flags_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*flags)) - m_base);
-        if (m_rect_offset + 4 * sizeof(f32) > m_stride)
+        items.m_base = reinterpret_cast<const u8 *>(&first);
+        items.m_stride = sizeof(Record);
+        items.m_count = static_cast<u32>(records.size());
+        items.m_rect_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*x)) - items.m_base);
+        items.m_rgba_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*rgba)) - items.m_base);
+        items.m_flags_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*flags)) - items.m_base);
+        if (items.m_rect_offset + 4 * sizeof(f32) > items.m_stride)
           panic("a record needs three more numbers after x");
       }
+      return items;
     }
 
     [[nodiscard]] auto count() const -> u32

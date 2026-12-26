@@ -18,7 +18,12 @@ module iavis.text;
 
 namespace iavis
 {
-  auto default_sdf_atlas() -> SdfAtlasInfo
+  namespace
+  {
+    constexpr Span<const font_data::GlyphMetric> GLYPHS(font_data::GLYPHS);
+  }
+
+  auto default_sdf_atlas() -> SdfAtlasInfo AU_IN(static)
   {
     return SdfAtlasInfo{
         .pixels = font_data::ATLAS_PIXELS,
@@ -35,7 +40,7 @@ namespace iavis
     {
       const u8 code = static_cast<u8>(ch);
       if (code >= 32u && code < 128u)
-        w += font_data::GLYPHS[code - 32u].advance * font_size;
+        w += GLYPHS[code - 32u].advance * font_size;
     }
     return w;
   }
@@ -62,7 +67,7 @@ namespace iavis
       if (code < 32u || code >= 128u)
         continue;
 
-      const auto &m = font_data::GLYPHS[code - 32u];
+      const auto &m = GLYPHS[code - 32u];
       const f32 adv = m.advance * font_size;
 
       if (pen_x + adv > limit_x)

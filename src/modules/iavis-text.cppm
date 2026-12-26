@@ -14,6 +14,7 @@ module;
 #include <algorithm>
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 export module iavis.text;
 
@@ -25,9 +26,9 @@ export namespace iavis
   using namespace au;
 
   // One byte for each pixel, row by row.
-  struct SdfAtlasInfo
+  struct AU_LIFETIME(a) SdfAtlasInfo
   {
-    Span<const u8> pixels{};
+    Span<const u8> AU_IN(a) pixels{};
     u32 width{0};
     u32 height{0};
     // How many pixels the distances reach.
@@ -55,9 +56,10 @@ export namespace iavis
     // As in TextOptions.
     u32 owner_id{INVALID_INDEX};
   };
+
   static_assert(sizeof(GlyphQuad) == 32);
 
-  [[nodiscard]] auto default_sdf_atlas() -> SdfAtlasInfo;
+  [[nodiscard]] auto default_sdf_atlas() -> SdfAtlasInfo AU_IN(static);
 
   // How wide a line of ASCII text is.
   [[nodiscard]] auto measure_text(StringView text, f32 font_size) -> f32;
@@ -80,8 +82,8 @@ export namespace iavis
 
   // Keeps text from picture to picture, so that it is only laid out again when it has changed.
   //
-  // Each run of text belongs to an owner, such as a card, and lies relative to it. A moved card costs a copy. `key` says
-  // what is written: any number that changes with everything that the text depends on, such as a hash.
+  // Each run of text belongs to an owner, such as a card, and lies relative to it. A moved card costs a copy. `key`
+  // says what is written: any number that changes with everything that the text depends on, such as a hash.
   class TextRunCache
   {
 public:
@@ -106,25 +108,45 @@ public:
       m_glyphs.clear();
     }
 
-    // Adds the text of `owner` to `out`, which gets no more than `max_glyph_count` letters in total. If the text is not
-    // there yet, `layout(x, y, Vec<GlyphQuad> &)` adds it, for example with append_text().
-    template<typename Layout>
-    auto append(u32 owner, u64 key, f32 x, f32 y, u32 max_glyph_count, Vec<GlyphQuad> &out, Layout &&layout) -> void
+    // Whether the text of `owner` is there. If not, lay it out as if its owner were at 0, 0, and give it to keep().
+    [[nodiscard]] auto has(u32 owner, u64 key) -> bool
     {
-      if (out.size() >= max_glyph_count)
+      const auto run = m_runs.get(owner);
+      const bool is_there = run.has_value() && run->get().key == key;
+      m_hit_count += is_there ? 1 : 0;
+      return is_there;
+    }
+
+    auto keep(u32 owner, u64 key, Span<const GlyphQuad> glyphs) -> void
+    {
+      ++m_miss_count;
+      if (m_glyphs.size() + glyphs.size() > MAX_KEPT_GLYPH_COUNT)
+        clear();
+      m_runs.insert_or_assign(
+          owner, {.key = key, .start = static_cast<u32>(m_glyphs.size()), .count = static_cast<u32>(glyphs.size())});
+      for (const GlyphQuad &glyph : glyphs)
+        m_glyphs.push_back(glyph);
+    }
+
+    // Adds the text of `owner`, which is at `x` and `y`, to `out`, which gets no more than `max_glyph_count` letters in
+    // total.
+    auto append(u32 owner, f32 x, f32 y, u32 max_glyph_count, Vec<GlyphQuad> &out) const -> void
+    {
+      const auto run = m_runs.get(owner);
+      if (!run.has_value())
         return;
-      const Run run = find_or_lay_out(owner, key, x, y, layout);
-      const usize count = std::min<usize>(run.count, max_glyph_count - out.size());
-      for (usize i = 0; i < count; ++i)
+      for (const GlyphQuad &kept : Span<const GlyphQuad>(m_glyphs).subspan(run->get().start, run->get().count))
       {
-        GlyphQuad glyph = m_glyphs[run.start + i];
+        if (out.size() >= max_glyph_count)
+          return;
+        GlyphQuad glyph = kept;
         glyph.x += x;
         glyph.y += y;
         out.push_back(glyph);
       }
     }
 
-    // How many runs were there since begin_frame(), and how many were laid out.
+    // How many runs were there since begin_frame(), and how many had to be laid out.
     [[nodiscard]] auto hit_count() const -> u32
     {
       return m_hit_count;
@@ -147,30 +169,6 @@ private:
       u32 start{0};
       u32 count{0};
     };
-
-    template<typename Layout> auto find_or_lay_out(u32 owner, u64 key, f32 x, f32 y, Layout &layout) -> Run
-    {
-      if (const auto kept = m_runs.get(owner); kept.has_value() && kept->get().key == key)
-      {
-        ++m_hit_count;
-        return kept->get();
-      }
-      ++m_miss_count;
-      Vec<GlyphQuad> glyphs;
-      layout(x, y, glyphs);
-      if (m_glyphs.size() + glyphs.size() > MAX_KEPT_GLYPH_COUNT)
-        clear();
-      const Run run{
-          .key = key, .start = static_cast<u32>(m_glyphs.size()), .count = static_cast<u32>(glyphs.size())};
-      for (GlyphQuad glyph : glyphs)
-      {
-        glyph.x -= x;
-        glyph.y -= y;
-        m_glyphs.push_back(glyph);
-      }
-      m_runs.insert_or_assign(owner, run);
-      return run;
-    }
 
     HashMap<u32, Run> m_runs;
     // Also has runs that nothing refers to any more.

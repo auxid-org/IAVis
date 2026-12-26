@@ -7,7 +7,6 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-
 // Scenes: geometries, textures, materials and entities, and how they are drawn.
 
 module;
@@ -77,6 +76,14 @@ namespace iavis
     device.destroy_buffer(material_buffer);
   }
 
+  namespace
+  {
+    auto add_shape(Scene &scene, const Shape &shape) -> Result<Geometry>
+    {
+      return scene.create_geometry(shape.vertices, shape.indices);
+    }
+  } // namespace
+
   auto Context::create_scene() -> Result<Scene>
   {
     Scene::State state(m_state);
@@ -91,7 +98,7 @@ namespace iavis
       state.table = AU_TRY(context.device.create_descriptor_table(context.renderer.scene_layout));
       const iaghi::DescriptorUpdate updates[] = {
           {.binding = 1, .buffer = state.material_buffer},
-          // On WebGPU, it has no sampler.
+      // On WebGPU, it has no sampler.
 #if IAVIS_IS_WEBGPU
           // The shader reads its texels itself.
           {.binding = 2, .image = context.renderer.shadow_map},
@@ -103,18 +110,18 @@ namespace iavis
     }
 
     Scene scene(std::move(state));
-    const auto add_shape = [&](const Shape &shape) { return scene.create_geometry(shape.vertices, shape.indices); };
-    scene.m_state->quad = AU_TRY(add_shape(make_quad()));
-    scene.m_state->cube = AU_TRY(add_shape(make_cube()));
-    scene.m_state->sphere = AU_TRY(add_shape(make_sphere(16, 16)));
-    scene.m_state->cylinder = AU_TRY(add_shape(make_cylinder(16)));
+    scene.m_state->quad = AU_TRY(add_shape(scene, make_quad()));
+    scene.m_state->cube = AU_TRY(add_shape(scene, make_cube()));
+    scene.m_state->sphere = AU_TRY(add_shape(scene, make_sphere(16, 16)));
+    scene.m_state->cylinder = AU_TRY(add_shape(scene, make_cylinder(16)));
 
-    scene.m_state->checkerboard = AU_TRY(scene.m_state->add_texture(
-        AU_TRY(iaghi::utils::create_checkerboard_image(use(scene.m_state->context).device))));
+    const auto checkerboard = AU_TRY(iaghi::utils::create_checkerboard_image(use(scene.m_state->context).device));
+    const Texture checkerboard_texture = AU_TRY(scene.m_state->add_texture(checkerboard));
+    scene.m_state->checkerboard = checkerboard_texture;
     const u8 black[] = {0, 0, 0, 255};
     scene.m_state->black_texture =
         AU_TRY(scene.create_texture({.width = 1, .height = 1, .texels = black, .has_mip_maps = false}));
-    scene.m_state->default_material = AU_TRY(scene.create_material({.texture = scene.m_state->checkerboard}));
+    scene.m_state->default_material = AU_TRY(scene.create_material({.texture = checkerboard_texture}));
     scene.m_state->black_material = AU_TRY(scene.create_material({.texture = scene.m_state->black_texture}));
     return scene;
   }
@@ -247,9 +254,9 @@ namespace iavis
 
   auto Scene::create_texture(const TextureOptions &options) -> Result<Texture>
   {
-    const auto image = AU_TRY(iaghi::utils::create_image_from_rgba(use(m_state->context).device, options.width,
-                                                                   options.height, options.texels,
-                                                                   {.has_mip_maps = options.has_mip_maps}));
+    const auto image =
+        AU_TRY(iaghi::utils::create_image_from_rgba(use(m_state->context).device, options.width, options.height,
+                                                    options.texels, {.has_mip_maps = options.has_mip_maps}));
     return m_state->add_texture(image);
   }
 
@@ -267,14 +274,18 @@ namespace iavis
     const auto record = take_out(m_state->textures, texture);
     if (!record.has_value())
       return false;
+#if !IAVIS_IS_WEBGPU
+    auto stand_in = copy_record(m_state->textures, m_state->checkerboard);
+    const auto table = m_state->table;
+#endif
     ContextState &context = use(m_state->context);
     // The materials and the table below are for all pictures.
     context.device.wait_idle();
 #if !IAVIS_IS_WEBGPU
     // The table must not keep an image that is gone.
-    if (auto stand_in = copy_record(m_state->textures, m_state->checkerboard))
+    if (stand_in.has_value())
     {
-      if (const auto shown = show_texture(context, m_state->table, index_of(texture), *stand_in); shown.is_err())
+      if (const auto shown = show_texture(context, table, index_of(texture), *stand_in); shown.is_err())
         auxid::get_thread_logger().warn("a texture is still in the table: {}", shown.unwrap_err().describe());
     }
 #endif
@@ -441,7 +452,7 @@ namespace iavis
       });
     }
     std::ranges::sort(order, [](const DrawnEntity &a, const DrawnEntity &b) {
-      if (a.geometry != b.geometry)
+      if (a.geometry.value != b.geometry.value)
         return a.geometry.value < b.geometry.value;
       return a.texture.value < b.texture.value;
     });
@@ -528,8 +539,7 @@ namespace iavis
     };
     frame.barrier(before);
 
-    const iaghi::ColorAttachment colors[] = {
-        {.image = renderer.shadow_color, .is_cleared = false, .is_stored = false}};
+    const iaghi::ColorAttachment colors[] = {{.image = renderer.shadow_color, .is_cleared = false, .is_stored = false}};
     frame.begin_render_pass({
         .width = SHADOW_MAP_SIZE,
         .height = SHADOW_MAP_SIZE,
@@ -541,8 +551,7 @@ namespace iavis
     draw_batches(frame, false);
     frame.end_render_pass();
 
-    const iaghi::ImageBarrier after[] = {
-        {.image = renderer.shadow_map, .before = DepthTarget, .after = GeneralRead}};
+    const iaghi::ImageBarrier after[] = {{.image = renderer.shadow_map, .before = DepthTarget, .after = GeneralRead}};
     frame.barrier(after);
   }
 

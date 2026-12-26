@@ -93,6 +93,8 @@ export namespace iavis
   [[nodiscard]] constexpr auto pack_marker_flags(u32 owner_card_id, bool is_right, bool is_chevron,
                                                  bool is_connected = false) -> u32
   {
+    AU_EXAMPLE(pack_marker_flags(5, true, false) == 0b101001);
+    AU_EXAMPLE(pack_marker_flags(0, false, true, true) == 0b110);
     return (owner_card_id << 3u) | (is_connected ? 4u : 0u) | (is_chevron ? 2u : 0u) | (is_right ? 1u : 0u);
   }
 
@@ -200,7 +202,7 @@ export namespace iavis
   // The cards as rectangles for a tree.
   [[nodiscard]] inline auto card_items(Span<const Card2D> AU_IN(cards) cards) -> RectItems2D AU_IN(cards)
   {
-    return RectItems2D(cards, &Card2D::x, &Card2D::header_rgba, &Card2D::flags);
+    return RectItems2D::of<&Card2D::x, &Card2D::header_rgba, &Card2D::flags>(cards);
   }
 
   // When LiveRectIndex2D folds pending changes into a fresh BVH.
@@ -368,32 +370,10 @@ public:
       return b < beziers.size() && (beziers[b].flags & BEZIER_FLAG_HIDDEN) == 0u;
     }
 
-    [[nodiscard]] auto card_items() const -> RectItems2D AU_IN(self)
-    {
-      return iavis::card_items(cards);
-    }
-
-    // Invokes fn(u32 connector) for every live connector touching `card`.
-    template<typename Fn>
-    auto for_each_connector(u32 card, Fn &&fn) const -> void
-    {
-      if (static_cast<usize>(card) + 1u < card_adj_offset.size())
-      {
-        for (u32 k = card_adj_offset[card]; k < card_adj_offset[card + 1u]; ++k)
-        {
-          if (is_connector_live(card_adj[k]))
-            fn(card_adj[k]);
-        }
-      }
-      if (const auto extra = card_adj_extra.get(card))
-      {
-        for (const u32 b : extra->get())
-        {
-          if (is_connector_live(b))
-            fn(b);
-        }
-      }
-    }
+    // Every connector that touches `card` and isn't hidden.
+    [[nodiscard]] auto connectors_of(u32 card) const -> Vec<u32>;
+    // The same, added to a list.
+    auto append_connectors(u32 card, Vec<u32> &out) const -> void;
 
     // --- Editing (all queue dirty patches and keep `index` current) ---
 
@@ -430,7 +410,7 @@ public:
     [[nodiscard]] auto pick_marker(f32 wx, f32 wy, f32 radius, Filter &&filter) const -> u32
     {
       Vec<u32> near;
-      index.query_into({wx - radius, wy - radius, wx + radius, wy + radius}, 64, card_items(), near);
+      index.query_into({wx - radius, wy - radius, wx + radius, wy + radius}, 64, card_items(cards), near);
       u32 best = INVALID_INDEX;
       f32 best_d2 = radius * radius;
       for (const u32 card : near)

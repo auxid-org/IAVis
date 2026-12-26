@@ -7,7 +7,6 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-
 // Contexts: the device, the size of the picture, the camera and the lights.
 
 module;
@@ -43,7 +42,7 @@ namespace iavis
       };
     }
 
-    auto device_options_of(const ContextOptions &AU_IN(a) options) -> iaghi::DeviceOptions AU_IN(a)
+    auto device_options_of(const ContextOptions AU_IN(a) & options) -> iaghi::DeviceOptions AU_IN(a)
     {
       return {
           .app_name = options.app_name,
@@ -75,9 +74,9 @@ namespace iavis
 
     auto light_space_of(const Light &light) -> iamath::mat4
     {
-      const iamath::mat4 projection =
-          iamath::perspective(iamath::Angle::from_degrees(90.0f), 1.0f, LIGHT_NEAR, LIGHT_FAR, iamath::DepthRange::ZeroToOne)
-              .value_or(iamath::mat4{});
+      const iamath::mat4 projection = iamath::perspective(iamath::Angle::from_degrees(90.0f), 1.0f, LIGHT_NEAR,
+                                                          LIGHT_FAR, iamath::DepthRange::ZeroToOne)
+                                          .value_or(iamath::mat4{});
       // A light that shines straight up or down needs another direction for the top of its picture.
       const Option<iamath::mat4> upright =
           iamath::look_at(light.position, light.target, iamath::vec3(0.0f, 1.0f, 0.0f));
@@ -101,28 +100,27 @@ namespace iavis
   {
     auto device = AU_TRY(iaghi::Device::create(device_options_of(options)));
     auto state = AU_TRY(create_state(std::move(device), limits_of(options)));
-    state->frame.projection = flipped(iamath::mat4{});
+    use(state).frame.projection = flipped(iamath::mat4{});
     return Context(std::move(state));
   }
 
   auto Context::create_async(const ContextOptions &options, Function<auto(Result<Context>)->void> on_done) -> void
   {
-    iaghi::Device::create_async(
-        device_options_of(options),
-        [limits = limits_of(options), on_done = std::move(on_done)](Result<iaghi::Device> device) mutable {
-          if (device.is_err())
-          {
-            on_done(fail(std::move(device.unwrap_err())));
-            return;
-          }
-          auto state = create_state(std::move(device.unwrap()), limits);
-          if (state.is_err())
-          {
-            on_done(fail(std::move(state.unwrap_err())));
-            return;
-          }
-          on_done(Context(std::move(state.unwrap())));
-        });
+    iaghi::Device::create_async(device_options_of(options), [limits = limits_of(options), on_done = std::move(on_done)](
+                                                                Result<iaghi::Device> device) mutable {
+      if (device.is_err())
+      {
+        on_done(fail(std::move(device.unwrap_err())));
+        return;
+      }
+      auto state = create_state(std::move(device.unwrap()), limits);
+      if (state.is_err())
+      {
+        on_done(fail(std::move(state.unwrap_err())));
+        return;
+      }
+      on_done(Context(std::move(state.unwrap())));
+    });
   }
 
   auto Context::resize(u32 width, u32 height) -> Result<void>
@@ -161,9 +159,10 @@ namespace iavis
       return fail(Status::LimitExceeded, "there can be {} lights, and not {}", MAX_LIGHT_COUNT, lights.size());
 
     FrameData &frame = use(m_state).frame;
+    const Span places(frame.lights);
     for (usize i = 0; i < lights.size(); ++i)
     {
-      frame.lights[i] = {
+      places[i] = {
           .position = lights[i].position,
           .ambient = lights[i].ambient,
           .diffuse = lights[i].diffuse,

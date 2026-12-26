@@ -8,6 +8,7 @@
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 import auxid;
 import auxid.test;
@@ -15,6 +16,8 @@ import iavis.text;
 
 using namespace au;
 using namespace iavis;
+
+AU_PROFILE(trusted, "the macros of auxid.test register tests before main");
 
 namespace
 {
