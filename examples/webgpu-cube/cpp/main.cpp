@@ -12,7 +12,9 @@
 // page needs no file system. index.html forwards resizes to cube_resize().
 
 #include <auxid/macros.hpp>
+
 #include <cmath>
+#include <utility>
 
 #include <emscripten.h>
 #include <webgpu/webgpu.h>
@@ -28,16 +30,16 @@ namespace
 {
   struct App
   {
-    iavis::Context context;
-    iavis::Scene scene;
+    // Both are made together, and the scene goes first.
+    Option<iavis::Context> context{};
+    Option<iavis::Scene> scene{};
     iavis::Entity cube{};
-    u32 width = 1280u;
-    u32 height = 720u;
-    f64 start_ms = 0.0;
-    bool ready = false;
+    // Of the canvas, which can change before the device is there.
+    u32 width{1280};
+    u32 height{720};
   };
 
-  App *g_app = nullptr;
+  App g_app;
 
   auto create_canvas_surface(void *instance, void *user_data) -> void *
   {
@@ -49,18 +51,19 @@ namespace
     return wgpuInstanceCreateSurface(static_cast<WGPUInstance>(instance), &desc);
   }
 
-  auto apply_projection() -> void
+  auto set_projection(iavis::Context &context) -> void
   {
-    const f32 aspect = static_cast<f32>(g_app->width) / static_cast<f32>(g_app->height > 0u ? g_app->height : 1u);
-    iavis::set_projection_matrix(
-        g_app->context,
+    const iavis::Size size = context.screen_size();
+    const f32 aspect = static_cast<f32>(size.width) / static_cast<f32>(size.height);
+    context.set_projection(
         perspective(Angle::from_degrees(45.0f), aspect, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
   }
 
   // 64x64 two-tone checkerboard with a darker grout line.
   auto make_checker() -> Vec<u8>
   {
-    Vec<u8> px(64u * 64u * 4u);
+    Vec<u8> px;
+    px.resize(64u * 64u * 4u);
     for (u32 y = 0; y < 64u; ++y)
     {
       for (u32 x = 0; x < 64u; ++x)
@@ -85,49 +88,51 @@ namespace
     EM_ASM({ document.getElementById('status').textContent = UTF8ToString($0); }, text);
   }
 
-  // Runs once create_context_async has a context.
-  auto setup_scene() -> Result<void>
+  auto report(const Error &error) -> void
   {
-    App &a = *g_app;
-    AU_TRY_VAR(scene, iavis::create_scene(a.context));
-    a.scene = std::move(scene);
+    const String text = String::format("Failed: {}", error.describe());
+    auxid::get_thread_logger().error("{}", text);
+    set_status(text.c_str());
+  }
 
-    iavis::set_background_color(a.context, {0.06f, 0.08f, 0.12f});
-    apply_projection();
-    iavis::set_view_matrix(
-        a.context, look_at(vec3(0.0f, 3.0f, 7.0f), vec3(0.0f, 0.2f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
+  auto set_up(iavis::Context context) -> Result<void>
+  {
+    AU_TRY_DISCARD(context.resize(g_app.width, g_app.height));
+    set_projection(context);
+    context.set_view(look_at(vec3(0.0f, 3.0f, 7.0f), vec3(0.0f, 0.2f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
+    context.set_background_color({0.06f, 0.08f, 0.12f});
+    context.set_has_shadows(true);
+    const iavis::Light lights[] = {{
+        .position = vec3(3.0f, 6.0f, 3.0f),
+        .ambient = filled(0.18f),
+        .diffuse = vec3(0.9f, 0.88f, 0.82f),
+        .specular = filled(0.6f),
+    }};
+    AU_TRY_DISCARD(context.set_lights(lights));
 
+    auto scene = AU_TRY(context.create_scene());
     const Vec<u8> checker = make_checker();
-    AU_TRY_VAR(texture, iavis::create_texture(a.scene, 64u, 64u, Span<const u8>(checker.data(), checker.size())));
-    AU_TRY_VAR(cube_material, iavis::create_material(a.scene, texture, {1.0f, 1.0f, 1.0f}));
-    AU_TRY_VAR(floor_texture, iavis::create_texture(a.scene, 64u, 64u, Span<const u8>(checker.data(), checker.size())));
-    AU_TRY_VAR(floor_material, iavis::create_material(a.scene, floor_texture, {0.55f, 0.6f, 0.7f}));
+    const auto texture = AU_TRY(scene.create_texture({.width = 64, .height = 64, .texels = checker}));
+    const auto cube_material = AU_TRY(scene.create_material({.texture = texture}));
+    const auto floor_material = AU_TRY(scene.create_material({.texture = texture, .color = {0.55f, 0.6f, 0.7f}}));
+    AU_TRY_DISCARD(scene.create_entity(scene.cube_geometry(), floor_material,
+                                       compose(vec3(0.0f, -1.2f, 0.0f), quat(), vec3(8.0f, 0.2f, 8.0f))));
+    g_app.cube = AU_TRY(scene.create_entity(scene.cube_geometry(), cube_material));
 
-    const auto cube_geometry = iavis::get_cube_geometry(a.scene);
-    AU_TRY_VAR(floor, iavis::add_entity(a.scene, cube_geometry, floor_material));
-    iavis::set_entity_transform(a.scene, floor, compose(vec3(0.0f, -1.2f, 0.0f), quat(), vec3(8.0f, 0.2f, 8.0f)));
-    AU_TRY_VAR(cube, iavis::add_entity(a.scene, cube_geometry, cube_material));
-    a.cube = cube;
-
-    iavis::set_light_count(a.context, 1);
-    iavis::set_shadow_mapping_enabled(a.context, true);
-    iavis::set_light(a.context, 0, vec3(3.0f, 6.0f, 3.0f), vec3(), filled(0.18f), vec3(0.9f, 0.88f, 0.82f),
-                     filled(0.6f));
+    g_app.context = std::move(context);
+    g_app.scene = std::move(scene);
     return {};
   }
 
-  auto frame() -> void
+  auto draw_frame() -> Result<void>
   {
-    App &a = *g_app;
-    if (!a.ready)
-      return; // the device is still being created (or setup failed)
-    const f32 t = static_cast<f32>((emscripten_get_now() - a.start_ms) * 0.001);
-    iavis::set_entity_transform(
-        a.scene, a.cube,
-        compose(vec3(0.0f, 0.4f + 0.25f * std::sin(t * 1.3f), 0.0f),
-                rotation_around(vec3(0.5f, 1.0f, 0.0f), Angle::from_degrees(t * 45.0f)).value_or(quat{}),
-                filled(1.0f)));
-    iavis::render_scene(a.scene);
+    const f32 seconds = static_cast<f32>(emscripten_get_now() * 0.001);
+    const quat rotation =
+        rotation_around(vec3(0.5f, 1.0f, 0.0f), Angle::from_degrees(seconds * 45.0f)).value_or(quat{});
+    AU_TRY_DISCARD(g_app.scene->set_entity_transform(
+        g_app.cube, compose(vec3(0.0f, 0.4f + 0.25f * std::sin(seconds * 1.3f), 0.0f), rotation, filled(1.0f))));
+    AU_TRY_DISCARD(g_app.scene->draw());
+    return {};
   }
 } // namespace
 
@@ -135,59 +140,48 @@ extern "C"
 {
   EMSCRIPTEN_KEEPALIVE auto cube_set_shadows(u32 enabled) -> void
   {
-    if (g_app && g_app->context)
-      iavis::set_shadow_mapping_enabled(g_app->context, enabled != 0u);
+    if (g_app.context.has_value())
+      g_app.context->set_has_shadows(enabled != 0);
   }
 
   EMSCRIPTEN_KEEPALIVE auto cube_resize(u32 width, u32 height) -> void
   {
-    if (!g_app || width == 0u || height == 0u)
+    if (width == 0 || height == 0)
       return;
-    g_app->width = width;
-    g_app->height = height;
-    if (g_app->context)
-    {
-      (void) iavis::set_surface_size(g_app->context, width, height);
-      apply_projection();
-    }
+    g_app.width = width;
+    g_app.height = height;
+    if (!g_app.context.has_value())
+      return;
+    if (const auto resized = g_app.context->resize(width, height); resized.is_err())
+      report(resized.unwrap_err());
+    set_projection(*g_app.context);
   }
 }
 
-int main()
+auto main() -> int
 {
   auxid::initialize_main_thread();
-  g_app = new App();
-  g_app->start_ms = emscripten_get_now();
-
-  const iavis::ContextCreateInfo info{
-      .debug_mode = true,
-      .surface_width = g_app->width,
-      .surface_height = g_app->height,
-      .surface_creation_callback = create_canvas_surface,
-      .surface_creation_callback_user_data = const_cast<char *>("#canvas"),
+  const iavis::ContextOptions options{
+      .app_name = "WebGPU cube",
+      .has_validation = true,
+      .width = g_app.width,
+      .height = g_app.height,
+      .surface = {.create = create_canvas_surface, .user_data = const_cast<char *>("#canvas")},
   };
-  iavis::create_context_async(info, [](Result<iavis::Context> context_res) {
-    if (context_res.is_err())
-    {
-      const String err = context_res.unwrap_err().describe();
-      auxid::get_thread_logger().error("IAVis WebGPU cube: {}", err);
-      set_status((String("Failed: ") + err).c_str());
-      return;
-    }
-    g_app->context = std::move(context_res.unwrap());
-    // The page may have resized the canvas while the device was on its way.
-    (void) iavis::set_surface_size(g_app->context, g_app->width, g_app->height);
-    if (const auto res = setup_scene(); res.is_err())
-    {
-      const String err = res.unwrap_err().describe();
-      auxid::get_thread_logger().error("IAVis WebGPU cube: {}", err);
-      set_status((String("Failed: ") + err).c_str());
-      return;
-    }
-    g_app->ready = true;
+  iavis::Context::create_async(options, [](Result<iavis::Context> context) {
+    if (context.is_err())
+      return report(context.unwrap_err());
+    if (const auto done = set_up(std::move(context.unwrap())); done.is_err())
+      return report(done.unwrap_err());
     set_status("");
+    const auto draw = [] {
+      if (const auto drawn = draw_frame(); drawn.is_err())
+      {
+        report(drawn.unwrap_err());
+        emscripten_cancel_main_loop();
+      }
+    };
+    emscripten_set_main_loop(draw, 0, false);
   });
-
-  emscripten_set_main_loop(frame, 0, 0);
   return 0;
 }

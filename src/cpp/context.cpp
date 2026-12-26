@@ -7,204 +7,182 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-/**
- * @file context.cpp
- * @brief Context creation, surface sizing, camera matrices, lights, and backbuffer readback.
- */
+
+// Contexts: the device, the size of the picture, the camera and the lights.
 
 module;
 
-#include <auxid/macros.hpp>
-#include <functional>
+#include <algorithm>
+#include <memory>
 #include <utility>
+
+#include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 module iavis;
 
 import auxid;
+import iaghi;
 import iamath;
-import iavis.internal;
+
+#include "../internal/state.hpp"
 
 namespace iavis
 {
   namespace
   {
-    auto allocate_context() -> Context_T *
-    {
-      au::memory::HeapAllocator alloc;
-      void *mem = alloc.try_alloc(sizeof(Context_T), alignof(Context_T));
-      return mem ? new (mem) Context_T() : nullptr;
-    }
+    // How many scenes can be there at the same time, which the driver wants to know.
+    constexpr u32 MAX_SCENE_COUNT = 16;
 
-    // For a context whose device was never created (the deleter would wait on a null device).
-    auto free_context(Context_T *context) -> void
-    {
-      au::memory::HeapAllocator alloc;
-      context->~Context_T();
-      alloc.free(context, sizeof(Context_T), alignof(Context_T));
-    }
-
-    auto device_init_info(const ContextCreateInfo &create_info) -> ghi::InitInfo
+    auto limits_of(const ContextOptions &options) -> Limits
     {
       return {
-          .app_name = "IAVis",
-          .validation_enabled = create_info.debug_mode,
-          .surface_width = create_info.surface_width,
-          .surface_height = create_info.surface_height,
-          .surface_creation_callback = create_info.surface_creation_callback,
-          .surface_creation_callback_user_data = create_info.surface_creation_callback_user_data,
-          .max_sampled_images = create_info.max_textures + 10,
+          .texture_count = options.max_texture_count + BUILT_IN_COUNT,
+          .material_count = options.max_material_count + BUILT_IN_COUNT,
+          .entity_count = std::max(options.max_entity_count, 1u),
       };
     }
 
-    // Everything after the device exists; shared by the sync and async paths.
-    auto finish_context(Context_T *context, const ContextCreateInfo &create_info, ghi::Device device) -> Result<Context>
+    auto device_options_of(const ContextOptions &AU_IN(a) options) -> iaghi::DeviceOptions AU_IN(a)
     {
-      ContextDeleter deleter{};
-      context->device = device;
-      context->max_textures = create_info.max_textures;
-      context->max_materials = create_info.max_materials;
-      context->max_instances = create_info.max_instances;
+      return {
+          .app_name = options.app_name,
+          .has_validation = options.has_validation,
+          .width = options.width,
+          .height = options.height,
+          .surface = options.surface,
+          // The textures of each scene and the map of the shadows.
+          .max_sampled_image_count = (limits_of(options).texture_count + 1) * MAX_SCENE_COUNT,
+      };
+    }
 
-      context->per_frame_data.shadow_bias = 0.005f;
+    auto create_state(iaghi::Device device, const Limits &limits) -> Result<std::shared_ptr<ContextState>>
+    {
+      const Renderer renderer = AU_TRY(create_renderer(device, limits));
+      return std::make_shared<ContextState>(std::move(device), limits, renderer);
+    }
 
-      if (const auto init_res = ghi::utils::initialize(context->device); init_res.is_err())
-      {
-        deleter(context);
-        return fail(std::move(init_res.unwrap_err()));
-      }
+    // Vulkan counts from the top, and iamath from the bottom.
+    auto flipped(iamath::mat4 projection) -> iamath::mat4
+    {
+      projection.y.y *= -1;
+      return projection;
+    }
 
-      auto result = Box<Context_T, ContextDeleter>(context, deleter);
+    // What the light sees. The shaders know the two numbers.
+    constexpr f32 LIGHT_NEAR = 0.1f;
+    constexpr f32 LIGHT_FAR = 100.0f;
 
-      if (const auto pipeline_res = create_pipelines(result); pipeline_res.is_err())
-      {
-        return fail(std::move(pipeline_res.unwrap_err()));
-      }
-
-      set_projection_matrix(result, iamath::mat4());
-      set_view_matrix(result, iamath::mat4());
-
-      return result;
+    auto light_space_of(const Light &light) -> iamath::mat4
+    {
+      const iamath::mat4 projection =
+          iamath::perspective(iamath::Angle::from_degrees(90.0f), 1.0f, LIGHT_NEAR, LIGHT_FAR, iamath::DepthRange::ZeroToOne)
+              .value_or(iamath::mat4{});
+      // A light that shines straight up or down needs another direction for the top of its picture.
+      const Option<iamath::mat4> upright =
+          iamath::look_at(light.position, light.target, iamath::vec3(0.0f, 1.0f, 0.0f));
+      const iamath::mat4 view =
+          upright.has_value()
+              ? *upright
+              : iamath::look_at(light.position, light.target, iamath::vec3(0.0f, 0.0f, 1.0f)).value_or(iamath::mat4{});
+      return flipped(projection) * view;
     }
   } // namespace
 
-  auto create_context(const ContextCreateInfo &create_info) -> Result<Context>
+  Context::Context(std::shared_ptr<ContextState> state) : m_state(std::move(state))
   {
-    Context_T *context = allocate_context();
-    if (!context)
-      return fail("failed to allocate context");
-
-    auto device_res = ghi::create_device(device_init_info(create_info));
-    if (device_res.is_err())
-    {
-      free_context(context);
-      return fail(std::move(device_res.unwrap_err()));
-    }
-    return finish_context(context, create_info, device_res.unwrap());
   }
 
-  auto create_context_async(const ContextCreateInfo &create_info, std::function<void(Result<Context>)> on_complete)
-      -> void
-  {
-    Context_T *context = allocate_context();
-    if (!context)
-    {
-      on_complete(fail("failed to allocate context"));
-      return;
-    }
+  Context::Context(Context &&) noexcept = default;
+  auto Context::operator=(Context &&) noexcept -> Context & = default;
+  Context::~Context() = default;
 
-    ghi::create_device_async(
-        device_init_info(create_info),
-        [context, create_info, on_complete = std::move(on_complete)](Result<ghi::Device> device_res) {
-          if (device_res.is_err())
+  auto Context::create(const ContextOptions &options) -> Result<Context>
+  {
+    auto device = AU_TRY(iaghi::Device::create(device_options_of(options)));
+    auto state = AU_TRY(create_state(std::move(device), limits_of(options)));
+    state->frame.projection = flipped(iamath::mat4{});
+    return Context(std::move(state));
+  }
+
+  auto Context::create_async(const ContextOptions &options, Function<auto(Result<Context>)->void> on_done) -> void
+  {
+    iaghi::Device::create_async(
+        device_options_of(options),
+        [limits = limits_of(options), on_done = std::move(on_done)](Result<iaghi::Device> device) mutable {
+          if (device.is_err())
           {
-            free_context(context);
-            on_complete(fail(std::move(device_res.unwrap_err())));
+            on_done(fail(std::move(device.unwrap_err())));
             return;
           }
-          on_complete(finish_context(context, create_info, device_res.unwrap()));
+          auto state = create_state(std::move(device.unwrap()), limits);
+          if (state.is_err())
+          {
+            on_done(fail(std::move(state.unwrap_err())));
+            return;
+          }
+          on_done(Context(std::move(state.unwrap())));
         });
   }
 
-  auto get_surface_size(const Context &context) -> Pair<u32, u32>
+  auto Context::resize(u32 width, u32 height) -> Result<void>
   {
-    u32 w, h;
-    ghi::get_swapchain_extent(context->device, w, h);
-
-    return Pair<u32, u32>{w, h};
+    return use(m_state).device.resize(width, height);
   }
 
-  auto set_surface_size(Context &context, u32 width, u32 height) -> Result<void>
+  auto Context::screen_size() const -> Size
   {
-    return ghi::resize_swapchain(context->device, width, height);
+    return look_at_state(m_state).device.screen_size();
   }
 
-  auto copy_backbuffer_to_cpu(Context &context, Span<u8> out_data) -> Result<void>
+  auto Context::read_screen_into(Span<u8> out) -> Result<void>
   {
-    return ghi::copy_backbuffer_to_cpu(context->device, out_data);
+    return use(m_state).device.read_screen_into(out);
   }
 
-  auto set_background_color(Context &context, const Color &color) -> void
+  auto Context::set_background_color(const Color &color) -> void
   {
-    context->clear_color[0] = color.r;
-    context->clear_color[1] = color.g;
-    context->clear_color[2] = color.b;
-    context->clear_color[3] = 1.0f;
+    use(m_state).background = color;
   }
 
-  auto set_view_matrix(Context &context, const iamath::mat4 &view_matrix) -> void
+  auto Context::set_view(const iamath::mat4 &view) -> void
   {
-    context->per_frame_data.view = view_matrix;
+    use(m_state).frame.view = view;
   }
 
-  auto set_projection_matrix(Context &context, const iamath::mat4 &projection_matrix) -> void
+  auto Context::set_projection(const iamath::mat4 &projection) -> void
   {
-    context->per_frame_data.projection = projection_matrix;
-    context->per_frame_data.projection.y.y *= -1; // Vulkan Y-flip
+    use(m_state).frame.projection = flipped(projection);
   }
 
-  auto set_light(Context &context, u32 index, const iamath::vec3 &position, const iamath::vec3 &target,
-                 const iamath::vec3 &ambient, const iamath::vec3 &diffuse, const iamath::vec3 &specular) -> void
+  auto Context::set_lights(Span<const Light> lights) -> Result<void>
   {
-    if (index >= 4)
-      return;
+    if (lights.size() > MAX_LIGHT_COUNT)
+      return fail(Status::LimitExceeded, "there can be {} lights, and not {}", MAX_LIGHT_COUNT, lights.size());
 
-    context->per_frame_data.lights[index].position = position;
-    context->per_frame_data.lights[index].ambient = ambient;
-    context->per_frame_data.lights[index].diffuse = diffuse;
-    context->per_frame_data.lights[index].specular = specular;
-
-    if (index == 0)
+    FrameData &frame = use(m_state).frame;
+    for (usize i = 0; i < lights.size(); ++i)
     {
-      iamath::mat4 light_projection =
-          iamath::perspective(iamath::Angle::from_degrees(90.0f), 1.0f, 0.1f, 100.0f, iamath::DepthRange::ZeroToOne)
-              .value_or(iamath::mat4{});
-      light_projection.y.y *= -1; // Vulkan Y-flip
-
-      // A light that shines straight up or down needs another direction for the top of its picture.
-      const Option<iamath::mat4> upright = iamath::look_at(position, target, iamath::vec3(0.0f, 1.0f, 0.0f));
-      const iamath::mat4 light_view =
-          upright.is_some()
-              ? *upright
-              : iamath::look_at(position, target, iamath::vec3(0.0f, 0.0f, 1.0f)).value_or(iamath::mat4{});
-      context->per_frame_data.light_space_matrix = light_projection * light_view;
+      frame.lights[i] = {
+          .position = lights[i].position,
+          .ambient = lights[i].ambient,
+          .diffuse = lights[i].diffuse,
+          .specular = lights[i].specular,
+      };
     }
+    frame.light_count = static_cast<u32>(lights.size());
+    if (!lights.empty())
+      frame.light_space_matrix = light_space_of(lights[0]);
+    return {};
   }
 
-  auto set_light_count(Context &context, u32 count) -> void
+  auto Context::set_has_shadows(bool has_shadows) -> void
   {
-    if (count > 4)
-      count = 4;
-
-    context->per_frame_data.light_count = count;
+    use(m_state).frame.has_shadows = has_shadows ? 1 : 0;
   }
 
-  auto set_shadow_mapping_enabled(Context &context, bool enabled) -> void
+  auto Context::set_shadow_bias(f32 bias) -> void
   {
-    context->per_frame_data.shadow_mapping_enabled = enabled ? 1 : 0;
-  }
-
-  auto set_shadow_bias(Context &context, f32 bias) -> void
-  {
-    context->per_frame_data.shadow_bias = bias;
+    use(m_state).frame.shadow_bias = bias;
   }
 } // namespace iavis

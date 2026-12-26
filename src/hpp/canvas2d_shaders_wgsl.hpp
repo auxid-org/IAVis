@@ -12,7 +12,7 @@
 namespace iavis::canvas2d_wgsl
 {
 
-inline constexpr const char *COMMON_TYPES_WGSL = R"wgsl(
+inline constexpr au::StringView COMMON_TYPES_WGSL = R"wgsl(
 struct CameraUniforms {
   origin_x: f32,
   origin_y: f32,
@@ -180,7 +180,7 @@ fn sd_segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 // -----------------------------------------------------------------------------
 // Compute Pass: GPU Frustum Culling for Cards (+ Markers), Beziers, Primitives
 // -----------------------------------------------------------------------------
-inline constexpr const char *CULL_COMPUTE_WGSL = R"wgsl(
+inline constexpr au::StringView CULL_COMPUTE_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> cards: array<Card2D>;
 @group(0) @binding(2) var<storage, read> beziers: array<Bezier2D>;
@@ -331,7 +331,7 @@ fn clamp_indirect() {
 // -----------------------------------------------------------------------------
 // Pass 0: Procedural Infinite Multi-Scale Dot Grid
 // -----------------------------------------------------------------------------
-inline constexpr const char *GRID_WGSL = R"wgsl(
+inline constexpr au::StringView GRID_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 
 struct GridOut {
@@ -401,7 +401,7 @@ fn fs_grid_body(in: GridOut) -> vec4<f32> {
 // -----------------------------------------------------------------------------
 // Pass 1: LOD 2 BVH Clusters / Density Heatmap
 // -----------------------------------------------------------------------------
-inline constexpr const char *CLUSTER_WGSL = R"wgsl(
+inline constexpr au::StringView CLUSTER_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> clusters: array<Cluster2D>;
 
@@ -466,7 +466,7 @@ fn fs_cluster_body(in: ClusterOut) -> vec4<f32> {
 // -----------------------------------------------------------------------------
 // Pass 2: Instanced Cubic Bezier Ribbons (drawIndirect)
 // -----------------------------------------------------------------------------
-inline constexpr const char *BEZIER_WGSL = R"wgsl(
+inline constexpr au::StringView BEZIER_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> beziers: array<Bezier2D>;
 @group(0) @binding(2) var<storage, read> vis_beziers: array<u32>;
@@ -595,7 +595,7 @@ fn fs_bezier_body(in: BezierOut) -> vec4<f32> {
 // Pass 3A: Generic Layered SDF Primitives (Retained GPU-culled & Immediate)
 // Shapes: 0=RoundedRect, 1=Circle, 2=Ring, 3=ChevronRight, 4=ChevronLeft, 5=Line
 // -----------------------------------------------------------------------------
-inline constexpr const char *PRIMITIVE_WGSL = R"wgsl(
+inline constexpr au::StringView PRIMITIVE_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> prims: array<Primitive2D>;
 @group(0) @binding(2) var<storage, read> vis_prims: array<u32>;
@@ -704,7 +704,7 @@ fn fs_primitive_body(in: PrimOut) -> vec4<f32> {
 // -----------------------------------------------------------------------------
 // Pass 3B: Immediate-Mode Overlay Primitives (drawn directly from storage array)
 // -----------------------------------------------------------------------------
-inline constexpr const char *OVERLAY_PRIMITIVE_WGSL = R"wgsl(
+inline constexpr au::StringView OVERLAY_PRIMITIVE_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> prims: array<Primitive2D>;
 
@@ -810,7 +810,7 @@ fn fs_overlay_primitive_body(in: OPrimOut) -> vec4<f32> {
 // -----------------------------------------------------------------------------
 // Pass 3C: Optimized Million-Card SDF Primitive (drawIndirect + D32Sfloat Z)
 // -----------------------------------------------------------------------------
-inline constexpr const char *CARD_WGSL = R"wgsl(
+inline constexpr au::StringView CARD_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> cards: array<Card2D>;
 @group(0) @binding(2) var<storage, read> vis_cards: array<u32>;
@@ -1032,7 +1032,7 @@ fn fs_card_body(in: CardOut) -> vec4<f32> {
 // -----------------------------------------------------------------------------
 // Pass 4: Instanced SDF Markers (Dots & Chevrons, drawIndirect + D32Sfloat Z)
 // -----------------------------------------------------------------------------
-inline constexpr const char *MARKER_WGSL = R"wgsl(
+inline constexpr au::StringView MARKER_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> markers: array<Marker2D>;
 @group(0) @binding(2) var<storage, read> vis_markers: array<u32>;
@@ -1121,7 +1121,7 @@ fn fs_marker_body(in: MarkerOut) -> vec4<f32> {
 // -----------------------------------------------------------------------------
 // Pass 5: Instanced SDF Font Atlas Text (D32Sfloat Z-tested against Cards)
 // -----------------------------------------------------------------------------
-inline constexpr const char *TEXT_WGSL = R"wgsl(
+inline constexpr au::StringView TEXT_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> cam: CameraUniforms;
 @group(0) @binding(1) var<storage, read> glyphs: array<GlyphQuad>;
 @group(0) @binding(2) var atlas_tex: texture_2d<f32>;
@@ -1173,7 +1173,7 @@ fn fs_text_body(in: TextOut) -> vec4<f32> {
 // -----------------------------------------------------------------------------
 // Pass 6: Immediate-Mode Live Wire Preview Overlay (32-segment smooth Bezier)
 // -----------------------------------------------------------------------------
-inline constexpr const char *OVERLAY_WIRE_WGSL = R"wgsl(
+inline constexpr au::StringView OVERLAY_WIRE_WGSL = R"wgsl(
 struct OverlayWireUniforms {
   x0: f32,
   y0: f32,

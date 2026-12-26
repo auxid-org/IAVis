@@ -1,0 +1,28 @@
+# Settings of the auxid command. Only it reads this file, and passes them on to the other tools.
+
+[project]
+name = "IAVis"
+type = "static_lib"
+description = "3D scenes and 2D canvases on the GPU, over Vulkan and WebGPU"
+author = "IASoft (PVT) LTD (contact@iasoft.dev)"
+license = "Apache-2.0"
+
+[validate]
+profile = "strict"
+compliance = "error"
+
+[libraries]
+# Checked in projects of their own, so their marks are taken as true.
+believe = ["libauxid/", "iaghi-src/", "iamath-src/"]
+# Other people's code. Strict code needs a trusted wrapper to call it.
+exclude = [
+    "libauxid/include/auxid/vendor/",
+    "_deps/dearimgui_cmake-src/",
+    "_deps/glslang-src/",
+    "_deps/sdl-src/",
+    "_deps/spirv-headers-src/",
+    "_deps/spirv-tools-src/",
+    "_deps/stb_cmake-src/",
+    "_deps/volk-src/",
+    "_deps/vulkanmemoryallocator-src/",
+]

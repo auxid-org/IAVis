@@ -30,7 +30,8 @@ export function loadWasmModule(key, factory, options = {}) {
 
 /**
  * Polls `getStatus()` until it returns 1 (ready); rejects on a negative status (with
- * `getError()`'s message if given) or after `timeoutMs`. Matches Canvas2D::init_async.
+ * `getError()`'s message if given) or after `timeoutMs`. For example, set the status in the
+ * callback of Canvas2D::create_async().
  */
 export function waitForStatus(getStatus, { intervalMs = 16, timeoutMs = 5000, getError, signal } = {}) {
   return new Promise((resolve, reject) => {

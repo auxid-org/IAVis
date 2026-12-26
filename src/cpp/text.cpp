@@ -7,11 +7,6 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-/**
- * @file text.cpp
- * @brief Built-in R8 SDF font atlas accessor, text measurement, and glyph quad packer.
- */
-
 module;
 
 #include <auxid/macros.hpp>
@@ -23,7 +18,7 @@ module iavis.text;
 
 namespace iavis
 {
-  auto get_default_sdf_atlas() noexcept -> SdfAtlasInfo
+  auto default_sdf_atlas() -> SdfAtlasInfo
   {
     return SdfAtlasInfo{
         .pixels = font_data::ATLAS_PIXELS,
@@ -33,7 +28,7 @@ namespace iavis
     };
   }
 
-  auto measure_text(au::StringView text, f32 font_size) noexcept -> f32
+  auto measure_text(StringView text, f32 font_size) -> f32
   {
     f32 w = 0.0f;
     for (char ch : text)
@@ -45,31 +40,22 @@ namespace iavis
     return w;
   }
 
-  auto emit_text(au::StringView text, f32 x, f32 center_y, f32 font_size, f32 max_width, u32 rgba, TextAlign align,
-                 u32 owner_id, u32 max_glyphs, au::Vec<GlyphQuad> &out_glyphs) -> void
+  auto append_text(StringView text, f32 x, f32 center_y, const TextOptions &options, Vec<GlyphQuad> &out) -> void
   {
-    if (text.empty() || out_glyphs.size() >= max_glyphs)
-      return;
-
+    const f32 font_size = options.font_size;
     const f32 baseline_y = center_y + font_size * 0.34f;
     f32 pen_x = x;
-
-    if (align == TextAlign::Right)
+    if (options.align != TextAlign::Left)
     {
-      const f32 total_w = std::min(max_width, measure_text(text, font_size));
-      pen_x = x - total_w;
-    }
-    else if (align == TextAlign::Center)
-    {
-      const f32 total_w = std::min(max_width, measure_text(text, font_size));
-      pen_x = x - 0.5f * total_w;
+      const f32 width = std::min(options.max_width, measure_text(text, font_size));
+      pen_x -= options.align == TextAlign::Right ? width : 0.5f * width;
     }
 
-    const f32 limit_x = pen_x + max_width;
+    const f32 limit_x = pen_x + options.max_width;
 
     for (char ch : text)
     {
-      if (out_glyphs.size() >= max_glyphs)
+      if (out.size() >= options.max_glyph_count)
         return;
 
       const u8 code = static_cast<u8>(ch);
@@ -92,15 +78,15 @@ namespace iavis
         const u32 uv_min = static_cast<u32>(m.u0) | (static_cast<u32>(m.v0) << 16u);
         const u32 uv_max = static_cast<u32>(m.u1) | (static_cast<u32>(m.v1) << 16u);
 
-        out_glyphs.push_back(GlyphQuad{
+        out.push_back(GlyphQuad{
             .x = gx0,
             .y = gy0,
             .w = gw,
             .h = gh,
             .uv_min = uv_min,
             .uv_max = uv_max,
-            .rgba = rgba,
-            .owner_id = owner_id,
+            .rgba = options.rgba,
+            .owner_id = options.owner_id,
         });
       }
 

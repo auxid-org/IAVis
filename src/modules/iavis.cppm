@@ -10,309 +10,291 @@
 module;
 
 #include <functional>
+#include <memory>
+#include <utility>
+
+#include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 export module iavis;
 
 import auxid;
+import iaghi;
 import iamath;
 
-export import iavis.definitions;
-export import iavis.internal;
-
-/**
- * @file iavis.cppm
- * @brief IAVis public module interface — context, scene, rendering, resources, entities.
- * @module iavis
- */
+namespace iavis
+{
+  struct ContextState;
+} // namespace iavis
 
 export namespace iavis
 {
-  /**
-   * @brief Creates a rendering context from the supplied creation parameters.
-   * @param create_info Configuration for the context (surface, debug mode, callbacks).
-   * @return The new context on success, or an error result on failure.
-   */
-  auto create_context(const ContextCreateInfo &create_info) -> Result<Context>;
+  using namespace au;
 
-  /**
-   * @brief Creates a rendering context, finishing once the GPU device is ready.
-   *
-   * Required on WebGPU in the browser, where the adapter and device arrive asynchronously; on
-   * Vulkan it completes before returning. @p on_complete runs exactly once.
-   * @param create_info Configuration for the context (copied; pointers in it must stay valid).
-   * @param on_complete Receives the new context or the error.
-   */
-  auto create_context_async(const ContextCreateInfo &create_info, std::function<void(Result<Context>)> on_complete)
-      -> void;
+  // -----------------------------------------------------------------------------
+  // Ids
+  // -----------------------------------------------------------------------------
 
-  /**
-   * @brief Creates a scene owned by the given context.
-   * @param context Context that will own GPU resources for the scene.
-   * @return The new scene on success, or an error result on failure.
-   */
-  auto create_scene(Context &context) -> Result<Scene>;
-
-  /**
-   * @brief Renders the current frame for the given scene.
-   * @param scene Scene to draw.
-   * @return Nothing.
-   */
-  auto render_scene(Scene &scene) -> void;
-
-  /**
-   * @brief Returns the drawable surface width and height for the context.
-   * @param context Active rendering context.
-   * @return Pair of surface width and height in pixels.
-   */
-  auto get_surface_size(const Context &context) -> Pair<u32, u32>;
-
-  /**
-   * @brief Resizes the rendering surface to the requested dimensions.
-   * @param context Context whose surface should be resized.
-   * @param width New surface width in pixels.
-   * @param height New surface height in pixels.
-   * @return Success or an error result if resizing fails.
-   */
-  auto set_surface_size(Context &context, u32 width, u32 height) -> Result<void>;
-
-  /**
-   * @brief Copies the current swapchain/backbuffer image into a CPU buffer (e.g. for readback).
-   * @param context Context whose backbuffer is read.
-   * @param out_data Destination span; must be large enough for the surface format and dimensions.
-   * @return Success or an error result if the copy fails.
-   */
-  auto copy_backbuffer_to_cpu(Context &context, Span<u8> out_data) -> Result<void>;
-
-  /**
-   * @brief Sets the clear / background color used before drawing each frame.
-   * @param context Active rendering context.
-   * @param color RGB clear color.
-   * @return Nothing.
-   */
-  auto set_background_color(Context &context, const Color &color) -> void;
-
-  /**
-   * @brief Sets the view matrix used for rendering (camera transform).
-   * @param context Active rendering context.
-   * @param view_matrix 4x4 view matrix.
-   * @return Nothing.
-   */
-  auto set_view_matrix(Context &context, const iamath::mat4 &view_matrix) -> void;
-
-  /**
-   * @brief Sets the projection matrix used for rendering.
-   * @param context Active rendering context.
-   * @param projection_matrix 4x4 projection matrix.
-   * @return Nothing.
-   */
-  auto set_projection_matrix(Context &context, const iamath::mat4 &projection_matrix) -> void;
-
-  /**
-   * @brief Sets a light in the scene.
-   * @param context Active rendering context.
-   * @param index Light index (0 to 3).
-   * @param position Position of the light in world space.
-   * @param target Target position the light is pointing at (used for shadow mapping).
-   * @param ambient Ambient color/intensity of the light.
-   * @param diffuse Diffuse color/intensity of the light.
-   * @param specular Specular color/intensity of the light.
-   * @return Nothing.
-   */
-  auto set_light(Context &context, u32 index, const iamath::vec3 &position, const iamath::vec3 &target,
-                 const iamath::vec3 &ambient, const iamath::vec3 &diffuse, const iamath::vec3 &specular) -> void;
-
-  /**
-   * @brief Sets the shadow bias used for shadow mapping.
-   * @param context Active rendering context.
-   * @param bias Shadow bias value (default is 0.005).
-   * @return Nothing.
-   */
-  auto set_shadow_bias(Context &context, f32 bias) -> void;
-
-  /**
-   * @brief Sets the active light count.
-   * @param context Active rendering context.
-   * @param count Number of active lights.
-   * @return Nothing.
-   */
-  auto set_light_count(Context &context, u32 count) -> void;
-
-  /**
-   * @brief Enables or disables shadow mapping in the scene.
-   * @param context Active rendering context.
-   * @param enabled Whether to enable shadow mapping.
-   * @return Nothing.
-   */
-  auto set_shadow_mapping_enabled(Context &context, bool enabled) -> void;
-
-  /**
-   * @brief Uploads indexed triangle geometry to GPU resources in the scene.
-   * @param scene Scene that will own the geometry.
-   * @param vertices Vertex buffer data.
-   * @param indices Index buffer (triangle list).
-   * @return Handle to the created geometry on success, or an error result on failure.
-   */
-  auto create_geometry(Scene &scene, Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>;
-
-  /**
-   * @brief Removes a geometry from the scene and releases associated resources.
-   * @param scene Scene that owns the geometry.
-   * @param geometry Geometry to remove.
-   * @return Nothing.
-   */
-  auto remove_geometry(Scene &scene, Geometry geometry) -> void;
-
-  /**
-   * @brief Returns the built-in quad mesh for the scene (cached per scene).
-   * @param scene Scene that owns or caches primitive geometry.
-   * @return Geometry handle for a unit quad.
-   */
-  auto get_quad_geometry(Scene &scene) -> Geometry;
-
-  /**
-   * @brief Returns the built-in cube mesh for the scene (cached per scene).
-   * @param scene Scene that owns or caches primitive geometry.
-   * @return Geometry handle for a cube.
-   */
-  auto get_cube_geometry(Scene &scene) -> Geometry;
-
-  /**
-   * @brief Returns the built-in sphere mesh for the scene (cached per scene).
-   * @param scene Scene that owns or caches primitive geometry.
-   * @return Geometry handle for a sphere.
-   */
-  auto get_sphere_geometry(Scene &scene) -> Geometry;
-
-  /**
-   * @brief Returns the built-in cylinder mesh for the scene (cached per scene).
-   * @param scene Scene that owns or caches primitive geometry.
-   * @return Geometry handle for a cylinder.
-   */
-  auto get_cylinder_geometry(Scene &scene) -> Geometry;
-
-  /**
-   * @brief Creates a texture from raw RGBA8 (or format implied by implementation) pixel data.
-   * @param scene Scene that will own the texture.
-   * @param width Texture width in texels.
-   * @param height Texture height in texels.
-   * @param data Pixel bytes; size must match width, height, and format.
-   * @param generate_mipmaps Whether to generate mipmaps for the texture.
-   * @return Handle to the created texture on success, or an error result on failure.
-   */
-  auto create_texture(Scene &scene, u32 width, u32 height, Span<const u8> data, bool generate_mipmaps = true)
-      -> Result<Texture>;
-
-  /**
-   * @brief Loads a texture from an image file on disk.
-   * @param scene Scene that will own the texture.
-   * @param path Filesystem path to the image file.
-   * @param generate_mipmaps Whether to generate mipmaps for the texture.
-   * @return Handle to the loaded texture on success, or an error result on failure.
-   */
-  auto create_texture_from_file(Scene &scene, const String &path, bool generate_mipmaps = true) -> Result<Texture>;
-
-  /**
-   * @brief Returns the library default texture handle for the scene.
-   * @param scene Scene used to resolve cached built-in resources.
-   * @return Default texture handle.
-   */
-  inline auto get_default_texture(Scene &scene) -> Texture
+  // What a scene makes is known by an id, which is a number and can be copied. The scene ends everything that is left
+  // when it goes, and destroy_...() ends one thing earlier. An id from before that is an error wherever it is used, and
+  // never means something newer. An id with the value 0 is none.
+  template<typename Kind> struct Id
   {
-    return DEFAULT_TEXTURE;
-  }
+    u64 value{0};
 
-  /**
-   * @brief Returns the blank / neutral texture handle for the scene.
-   * @param scene Scene used to resolve cached built-in resources.
-   * @return Blank texture handle.
-   */
-  inline auto get_blank_texture(Scene &scene) -> Texture
+    [[nodiscard]] constexpr auto is_none() const -> bool
+    {
+      return value == 0;
+    }
+
+    [[nodiscard]] constexpr auto operator==(const Id &other) const -> bool = default;
+  };
+
+  using Geometry = Id<struct GeometryKind>;
+  using Texture = Id<struct TextureKind>;
+  using Material = Id<struct MaterialKind>;
+  using Entity = Id<struct EntityKind>;
+
+  // -----------------------------------------------------------------------------
+  // Options and values
+  // -----------------------------------------------------------------------------
+
+  // How to draw on a window. See iaghi::SurfaceOptions.
+  using SurfaceOptions = iaghi::SurfaceOptions;
+  using Size = iaghi::Size;
+
+  struct AU_LIFETIME(a) ContextOptions
   {
-    return BLANK_TEXTURE;
-  }
+    StringView AU_IN(a) app_name{"IAVis"};
+    // Turns on the checks of the driver, which are slow. What they find is logged.
+    bool has_validation{false};
+    // Of the window, or of the picture if there is none.
+    u32 width{1280};
+    u32 height{720};
+    // Without one it draws off-screen, and read_screen_into() gives the picture.
+    SurfaceOptions surface{};
+    // For each scene. Two textures and two materials are always there.
+    u32 max_texture_count{1000};
+    u32 max_material_count{1000};
+    // What one picture can show. The rest is left out.
+    u32 max_entity_count{100000};
+  };
 
-  /**
-   * @brief Removes a texture from the scene and releases associated resources.
-   * @param scene Scene that owns the texture.
-   * @param texture Texture to remove.
-   * @return Nothing.
-   */
-  auto remove_texture(Scene &scene, Texture texture) -> void;
-
-  /**
-   * @brief Creates a material combining a diffuse texture and tint color.
-   * @param scene Scene that will own the material.
-   * @param diffuse Diffuse texture to sample.
-   * @param color Optional tint multiplied with the texture (defaults to white).
-   * @return Handle to the created material on success, or an error result on failure.
-   */
-  auto create_material(Scene &scene, Texture diffuse, const Color &color = Color::white()) -> Result<Material>;
-
-  /**
-   * @brief Returns the library default material handle for the scene.
-   * @param scene Scene used to resolve cached built-in resources.
-   * @return Default material handle.
-   */
-  inline auto get_default_material(Scene &scene) -> Material
+  // Red, green and blue from 0 to 1, in linear light.
+  struct Color
   {
-    return DEFAULT_MATERIAL;
-  }
+    f32 r{1.0f};
+    f32 g{1.0f};
+    f32 b{1.0f};
 
-  /**
-   * @brief Returns the blank / neutral material handle for the scene.
-   * @param scene Scene used to resolve cached built-in resources.
-   * @return Blank material handle.
-   */
-  inline auto get_blank_material(Scene &scene) -> Material
+    [[nodiscard]] static constexpr auto white() -> Color
+    {
+      return {1.0f, 1.0f, 1.0f};
+    }
+
+    [[nodiscard]] static constexpr auto black() -> Color
+    {
+      return {0.0f, 0.0f, 0.0f};
+    }
+
+    [[nodiscard]] static constexpr auto red() -> Color
+    {
+      return {1.0f, 0.0f, 0.0f};
+    }
+
+    [[nodiscard]] static constexpr auto green() -> Color
+    {
+      return {0.0f, 1.0f, 0.0f};
+    }
+
+    [[nodiscard]] static constexpr auto blue() -> Color
+    {
+      return {0.0f, 0.0f, 1.0f};
+    }
+
+    [[nodiscard]] static constexpr auto yellow() -> Color
+    {
+      return {1.0f, 1.0f, 0.0f};
+    }
+
+    [[nodiscard]] static constexpr auto cyan() -> Color
+    {
+      return {0.0f, 1.0f, 1.0f};
+    }
+
+    [[nodiscard]] static constexpr auto magenta() -> Color
+    {
+      return {1.0f, 0.0f, 1.0f};
+    }
+
+    [[nodiscard]] static constexpr auto gray() -> Color
+    {
+      return {0.5f, 0.5f, 0.5f};
+    }
+
+    [[nodiscard]] static constexpr auto light_gray() -> Color
+    {
+      return {0.75f, 0.75f, 0.75f};
+    }
+
+    [[nodiscard]] static constexpr auto dark_gray() -> Color
+    {
+      return {0.25f, 0.25f, 0.25f};
+    }
+  };
+
+  struct Light
   {
-    return BLANK_MATERIAL;
-  }
+    iamath::vec3 position{};
+    // Where it shines, which only matters for the shadows.
+    iamath::vec3 target{};
+    // Added everywhere, also where the light does not come.
+    iamath::vec3 ambient{};
+    iamath::vec3 diffuse{1.0f, 1.0f, 1.0f};
+    iamath::vec3 specular{1.0f, 1.0f, 1.0f};
+  };
 
-  /**
-   * @brief Removes a material from the scene.
-   * @param scene Scene that owns the material.
-   * @param material Material to remove.
-   * @return Nothing.
-   */
-  auto remove_material(Scene &scene, Material material) -> void;
+  struct GeometryVertex
+  {
+    iamath::vec3 position{};
+    f32 u{0.0f};
+    iamath::vec3 normal{};
+    f32 v{0.0f};
+  };
 
-  /**
-   * @brief Adds a drawable entity with the given mesh and material.
-   * @param scene Scene that will own the entity.
-   * @param geometry Geometry to draw.
-   * @param material Material to apply when drawing.
-   * @return Entity handle on success, or an error result on failure.
-   */
-  auto add_entity(Scene &scene, Geometry geometry, Material material) -> Result<Entity>;
+  struct AU_LIFETIME(a) TextureOptions
+  {
+    u32 width{0};
+    u32 height{0};
+    // Red, green, blue and alpha of each texel in sRGB, one byte each, row by row.
+    Span<const u8> AU_IN(a) texels{};
+    // Smaller copies, for a better picture of what is far away.
+    bool has_mip_maps{true};
+  };
 
-  /**
-   * @brief Removes an entity from the scene and releases associated resources as applicable.
-   * @param scene Scene that owns the entity.
-   * @param entity Entity to remove.
-   * @return Nothing.
-   */
-  auto remove_entity(Scene &scene, Entity entity) -> void;
+  struct MaterialOptions
+  {
+    // None is default_texture().
+    Texture texture{};
+    // The texture is multiplied with it.
+    Color color{};
+  };
 
-  /**
-   * @brief Sets the world transform matrix for an entity.
-   * @param scene Scene that owns the entity.
-   * @param entity Entity whose transform is updated.
-   * @param transform_matrix 4x4 model matrix (world transform).
-   * @return Nothing.
-   */
-  auto set_entity_transform(Scene &scene, Entity entity, const iamath::mat4 &transform_matrix) -> void;
+  // -----------------------------------------------------------------------------
+  // Scene
+  // -----------------------------------------------------------------------------
+
+  // Entities, and what they are made of. It keeps what it needs of its context, so the order in which the two go does
+  // not matter. For the thread of its context.
+  class Scene
+  {
+public:
+    Scene(const Scene &) = delete;
+    auto operator=(const Scene &) -> Scene & = delete;
+    Scene(Scene &&) noexcept;
+    auto operator=(Scene &&) noexcept -> Scene &;
+    // Waits for the GPU.
+    ~Scene();
+
+    // Draws and shows a picture, with the camera and the lights of the context. The result is false if the window
+    // cannot be drawn on just now, for example because its size has changed.
+    [[nodiscard]] auto draw() -> Result<bool>;
+
+    // `indices` has three numbers for each triangle, which goes counterclockwise if you look at its front.
+    [[nodiscard]] auto create_geometry(Span<const GeometryVertex> vertices, Span<const u32> indices)
+        -> Result<Geometry>;
+    // Entities with it are not drawn any more. The result is false if it was gone already.
+    auto destroy_geometry(Geometry geometry) -> bool;
+
+    // They belong to the scene.
+    [[nodiscard]] auto quad_geometry() const -> Geometry;
+    [[nodiscard]] auto cube_geometry() const -> Geometry;
+    [[nodiscard]] auto sphere_geometry() const -> Geometry;
+    [[nodiscard]] auto cylinder_geometry() const -> Geometry;
+
+    [[nodiscard]] auto create_texture(const TextureOptions &options) -> Result<Texture>;
+    // Reads PNG, JPEG and the other formats of stb_image. On the web, the file must
+    // be in the file system of Emscripten.
+    [[nodiscard]] auto load_texture(StringView path, bool has_mip_maps = true) -> Result<Texture>;
+    // Waits for the GPU. Materials with it get default_texture().
+    auto destroy_texture(Texture texture) -> bool;
+
+    // A checkerboard.
+    [[nodiscard]] auto default_texture() const -> Texture;
+    [[nodiscard]] auto black_texture() const -> Texture;
+
+    [[nodiscard]] auto create_material(const MaterialOptions &options = {}) -> Result<Material>;
+    // Entities with it get default_material().
+    auto destroy_material(Material material) -> bool;
+
+    [[nodiscard]] auto default_material() const -> Material;
+    [[nodiscard]] auto black_material() const -> Material;
+
+    // `material` can be none, for default_material().
+    [[nodiscard]] auto create_entity(Geometry geometry, Material material = {},
+                                     const iamath::mat4 &transform = iamath::mat4{}) -> Result<Entity>;
+    auto destroy_entity(Entity entity) -> bool;
+    // From the space of the geometry to the world.
+    [[nodiscard]] auto set_entity_transform(Entity entity, const iamath::mat4 &transform) -> Result<void>;
+
+private:
+    friend class Context;
+    struct State;
+
+    explicit Scene(State state);
+
+    Box<State> m_state;
+    AU_INVARIANT(m_state != nullptr);
+  };
+
+  // -----------------------------------------------------------------------------
+  // Context
+  // -----------------------------------------------------------------------------
+
+  // A GPU, the window or picture that it draws on, the camera and the lights. For one thread at a time.
+  class Context
+  {
+public:
+    // Fails with Status::Unsupported on the web without -sASYNCIFY or -sJSPI: use create_async() there.
+    [[nodiscard]] static auto create(const ContextOptions &options = {}) -> Result<Context>;
+    // Calls `on_done` now or later, once.
+    static auto create_async(const ContextOptions &options, Function<auto(Result<Context>)->void> on_done) -> void;
+
+    Context(const Context &) = delete;
+    auto operator=(const Context &) -> Context & = delete;
+    Context(Context &&) noexcept;
+    auto operator=(Context &&) noexcept -> Context &;
+    ~Context();
+
+    [[nodiscard]] auto create_scene() -> Result<Scene>;
+
+    // After the size of the window has changed.
+    [[nodiscard]] auto resize(u32 width, u32 height) -> Result<void>;
+    [[nodiscard]] auto screen_size() const -> Size;
+    // Gives the last picture, row by row, with 4 bytes for each point. Off-screen, these are red, green, blue and alpha
+    // in sRGB. `out` needs width * height * 4 bytes. On the web, it needs -sASYNCIFY or -sJSPI.
+    [[nodiscard]] auto read_screen_into(Span<u8> out) -> Result<void>;
+
+    auto set_background_color(const Color &color) -> void;
+    // From the world to the camera, for example of iamath::look_at().
+    auto set_view(const iamath::mat4 &view) -> void;
+    // For example of iamath::perspective() with DepthRange::ZeroToOne.
+    auto set_projection(const iamath::mat4 &projection) -> void;
+
+    static constexpr u32 MAX_LIGHT_COUNT = 4;
+
+    // Replaces all lights. Without any, everything has just its color.
+    [[nodiscard]] auto set_lights(Span<const Light> lights) -> Result<void>;
+    // Whether the first light casts shadows. It does so up to 100 units away, and in the 90 degrees around where it
+    // shines.
+    auto set_has_shadows(bool has_shadows) -> void;
+    // How much closer to the light something must be to cast one, in the units of the world. Starts at 0.05. With less,
+    // things can cast shadows on themselves.
+    auto set_shadow_bias(f32 bias) -> void;
+
+private:
+    explicit Context(std::shared_ptr<ContextState> state);
+
+    std::shared_ptr<ContextState> m_state;
+  };
 } // namespace iavis
-
-#if !defined(IAVIS_DONT_ALIAS_TO_VIS)
-namespace vis = iavis;
-#endif
-
-/** @cond INTERNAL */
-namespace iavis
-{
-  auto create_pipelines(Context &context) -> Result<void>;
-  auto create_default_geometries(Scene &scene) -> Result<void>;
-  auto create_default_textures_and_materials(Scene &scene) -> Result<void>;
-  auto update_resources(Scene &scene) -> void;
-}
-/** @endcond */

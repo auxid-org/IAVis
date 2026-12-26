@@ -7,14 +7,12 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-// WGSL versions of the 3D main and shadow passes (pipelines.cpp has the GLSL 450 originals).
+// WGSL versions of the 3D main and shadow passes (iavis3d_shaders_glsl.hpp has the GLSL 450 originals).
 //
 // Differences from the Vulkan path, all forced by core WebGPU:
 //   - No bindless texture array: each texture is its own bind group (group 2: texture + sampler)
 //     and draws are batched by geometry and diffuse texture.
 //   - No combined image samplers; the shadow map is a depth texture read with textureLoad.
-//   - The shadow pass binds only the per-frame group (at group 0), so the shadow map it writes is
-//     not also bound for reading.
 //   - Matrices are the same as on Vulkan (projection Y already flipped); the vertex shaders negate
 //     clip-space Y to land in WebGPU's Y-up NDC, which gives the same image (and winding) as Vulkan.
 //   - WGSL has no inverse(): the camera position comes from the (rigid) view matrix.
@@ -25,7 +23,9 @@
 
 namespace iavis::wgsl3d
 {
-  inline constexpr const char *COMMON_WGSL = R"wgsl(
+  using namespace au;
+
+  inline constexpr StringView COMMON_WGSL = R"wgsl(
 struct LightData {
   position: vec3<f32>,
   _pad0: f32,
@@ -74,7 +74,7 @@ struct VertexIn {
 };
 )wgsl";
 
-  inline constexpr const char *SHADOW_PASS_WGSL = R"wgsl(
+  inline constexpr StringView SHADOW_PASS_WGSL = R"wgsl(
 @group(0) @binding(0) var<uniform> frame: PerFrame;
 @group(0) @binding(1) var<storage, read> instances: array<InstanceData>;
 
@@ -93,7 +93,7 @@ fn fs_main() -> @location(0) vec4<f32> {
 }
 )wgsl";
 
-  inline constexpr const char *MAIN_PASS_WGSL = R"wgsl(
+  inline constexpr StringView MAIN_PASS_WGSL = R"wgsl(
 @group(0) @binding(1) var<storage, read> materials: array<Material>;
 @group(0) @binding(2) var shadow_map: texture_depth_2d;
 
@@ -147,8 +147,11 @@ fn calculate_shadow(light_space_pos: vec4<f32>) -> f32 {
   }
   let size = vec2<i32>(textureDimensions(shadow_map));
   let texel = clamp(vec2<i32>(uv * vec2<f32>(size)), vec2<i32>(0), size - vec2<i32>(1));
-  let closest = textureLoad(shadow_map, texel, 0);
-  return select(0.0, 1.0, p.z - frame.shadow_bias > closest);
+  // The map has depths, which are not linear. The bias is a distance, so compare distances. The numbers are those of
+  // LIGHT_NEAR and LIGHT_FAR.
+  let depth = textureLoad(shadow_map, texel, 0);
+  let closest_distance = 0.1 * 100.0 / (100.0 - depth * (100.0 - 0.1));
+  return select(0.0, 1.0, light_space_pos.w - frame.shadow_bias > closest_distance);
 }
 
 fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {

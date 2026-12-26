@@ -68,19 +68,14 @@ endif ()
 # -----------------------------------------------------------------------------
 if (IAVis_BUILD_3D)
     set(IAVIS_MODULE_FILES
-            modules/iavis-definitions.cppm
-            modules/iavis-internal.cppm
             modules/iavis.cppm
     )
 
     add_library(IAVis STATIC
             cpp/context.cpp
-            cpp/pipelines.cpp
+            cpp/renderer.cpp
             cpp/scene.cpp
-            cpp/geometry.cpp
-            cpp/texture.cpp
-            cpp/material.cpp
-            cpp/entity.cpp
+            cpp/shapes.cpp
     )
     add_library(IAVis::IAVis ALIAS IAVis)
 
@@ -101,9 +96,7 @@ if (IAVis_BUILD_3D)
     endif ()
 
     target_link_libraries(IAVis PUBLIC iamath)
-    target_link_libraries(IAVis PRIVATE
-            IAGHI
-    )
+    target_link_libraries(IAVis PUBLIC IAGHI)
 
     if (EMSCRIPTEN OR IAGHI_BACKEND_WEBGPU)
         target_compile_definitions(IAVis PRIVATE IAVIS_BACKEND_WEBGPU=1)

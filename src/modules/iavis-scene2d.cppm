@@ -7,22 +7,16 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-/**
- * @file iavis-scene2d.cppm
- * @brief GPU-free 2D scene records (Card2D, Marker2D, Bezier2D, Primitive2D) and the editable
- *        scene built on them: live BVH index, connector incidence, hide/restore, selection,
- *        dirty patches and picking. iavis.canvas2d re-exports this module and draws its records.
- * @module iavis.scene2d
- */
+// The records that a canvas draws, and a scene of them that can be edited.
 
 module;
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
-#include <cstdint>
+#include <utility>
 
 export module iavis.scene2d;
 
@@ -31,18 +25,20 @@ export import iavis.spatial;
 
 export namespace iavis
 {
+  using namespace au;
+
   // 32-byte GPU-aligned optimized SDF card primitive (header + body + optional recessed slot + state borders).
   struct alignas(16) Card2D
   {
-    f32 x;
-    f32 y;
-    f32 w;
-    f32 h;
-    u32 header_rgba;
-    u32 flags;        // bit 0: recessed value slot, bit 1: error border, bit 2: selected, bit 4 (16u): deleted/hidden,
+    f32 x{0.0f};
+    f32 y{0.0f};
+    f32 w{0.0f};
+    f32 h{0.0f};
+    u32 header_rgba{0};
+    u32 flags{0};        // bit 0: recessed value slot, bit 1: error border, bit 2: selected, bit 4 (16u): deleted/hidden,
                       // bits 8..11: CardShape2D
-    u32 marker_start; // first index into Marker2D array
-    u32 marker_count; // number of markers owned by this card
+    u32 marker_start{0}; // first index into Marker2D array
+    u32 marker_count{0}; // number of markers owned by this card
   };
   static_assert(sizeof(Card2D) == 32);
 
@@ -73,12 +69,12 @@ export namespace iavis
   inline constexpr u32 CARD_SHAPE_MASK = 0xFu << CARD_SHAPE_SHIFT;
 
   // `flags` with its shape bits replaced by `shape`.
-  [[nodiscard]] constexpr auto with_card_shape(u32 flags, CardShape2D shape) noexcept -> u32
+  [[nodiscard]] constexpr auto with_card_shape(u32 flags, CardShape2D shape) -> u32
   {
     return (flags & ~CARD_SHAPE_MASK) | (static_cast<u32>(shape) << CARD_SHAPE_SHIFT);
   }
 
-  [[nodiscard]] constexpr auto card_shape(u32 flags) noexcept -> CardShape2D
+  [[nodiscard]] constexpr auto card_shape(u32 flags) -> CardShape2D
   {
     return static_cast<CardShape2D>((flags & CARD_SHAPE_MASK) >> CARD_SHAPE_SHIFT);
   }
@@ -86,16 +82,16 @@ export namespace iavis
   // 16-byte GPU-aligned SDF marker primitive (circular dot or directional chevron).
   struct alignas(16) Marker2D
   {
-    f32 world_x;
-    f32 world_y;
-    u32 rgba;
-    u32 marker_flags; // bit 0: right-facing, bit 1: flow pin (upright bar) vs data pin (rounded square),
+    f32 world_x{0.0f};
+    f32 world_y{0.0f};
+    u32 rgba{0};
+    u32 marker_flags{0}; // bit 0: right-facing, bit 1: flow pin (upright bar) vs data pin (rounded square),
                       // bit 2: connected/lit, bits 3..31: owner card ID
   };
   static_assert(sizeof(Marker2D) == 16);
 
   [[nodiscard]] constexpr auto pack_marker_flags(u32 owner_card_id, bool is_right, bool is_chevron,
-                                                 bool is_connected = false) noexcept -> u32
+                                                 bool is_connected = false) -> u32
   {
     return (owner_card_id << 3u) | (is_connected ? 4u : 0u) | (is_chevron ? 2u : 0u) | (is_right ? 1u : 0u);
   }
@@ -105,7 +101,7 @@ export namespace iavis
   inline constexpr u32 MARKER_FLAG_CONNECTED = 1u << 2u;
   inline constexpr u32 MARKER_OWNER_SHIFT = 3u;
 
-  [[nodiscard]] constexpr auto marker_owner(const Marker2D &m) noexcept -> u32
+  [[nodiscard]] constexpr auto marker_owner(const Marker2D &m) -> u32
   {
     return m.marker_flags >> MARKER_OWNER_SHIFT;
   }
@@ -113,14 +109,14 @@ export namespace iavis
   // 32-byte GPU-aligned cubic Bezier connector ribbon.
   struct alignas(16) Bezier2D
   {
-    f32 x0;
-    f32 y0;
-    f32 x1;
-    f32 y1;
-    u32 rgba;
-    u32 src_card;
-    u32 dst_card;
-    u32 flags; // bit 0: highlighted, bit 1 (2u): deleted/hidden, bit 2 (4u): rail
+    f32 x0{0.0f};
+    f32 y0{0.0f};
+    f32 x1{0.0f};
+    f32 y1{0.0f};
+    u32 rgba{0};
+    u32 src_card{0};
+    u32 dst_card{0};
+    u32 flags{0}; // bit 0: highlighted, bit 1 (2u): deleted/hidden, bit 2 (4u): rail
   };
   static_assert(sizeof(Bezier2D) == 32);
 
@@ -144,54 +140,54 @@ export namespace iavis
 
   // Packs ShapeKind2D, corner radius (world units, 0..255), border thickness (px, 0..63.75), and hidden bit.
   [[nodiscard]] inline auto pack_primitive_params(ShapeKind2D kind, u8 radius_world = 0u, f32 border_px = 0.0f,
-                                                  bool hidden = false) noexcept -> u32
+                                                  bool hidden = false) -> u32
   {
     const u32 k = static_cast<u32>(kind) & 0xFu;
     const u32 r = static_cast<u32>(radius_world) & 0xFFu;
-    const u32 b = static_cast<u32>(std::clamp<long>(std::lround(border_px * 4.0f), 0l, 255l)) & 0xFFu;
+    const u32 b = static_cast<u32>(std::clamp(border_px * 4.0f + 0.5f, 0.0f, 255.0f));
     return k | (r << 4u) | (b << 12u) | (hidden ? (1u << 20u) : 0u);
   }
 
   // 32-byte GPU-aligned generic layered SDF primitive (usable both retained GPU-culled and immediate overlay).
   struct alignas(16) Primitive2D
   {
-    f32 x;
-    f32 y;
-    f32 w;
-    f32 h;
-    u32 fill_rgba;
-    u32 border_rgba;
-    u32 params;  // packed via pack_primitive_params()
-    u32 z_order; // hardware depth rank (matches Card2D index space, or INVALID_INDEX for top overlay)
+    f32 x{0.0f};
+    f32 y{0.0f};
+    f32 w{0.0f};
+    f32 h{0.0f};
+    u32 fill_rgba{0};
+    u32 border_rgba{0};
+    u32 params{0};  // packed via pack_primitive_params()
+    u32 z_order{0}; // hardware depth rank (matches Card2D index space, or INVALID_INDEX for top overlay)
   };
   static_assert(sizeof(Primitive2D) == 32);
 
   // Immediate-mode live Bezier overlay preview (e.g., interactive wire dragging).
   struct OverlayWire2D
   {
-    bool active = false;
-    bool snapped = false;
-    f32 x0 = 0.0f;
-    f32 y0 = 0.0f;
-    f32 x1 = 0.0f;
-    f32 y1 = 0.0f;
-    u32 rgba = 0xFFFFFFFFu;
+    f32 x0{0.0f};
+    f32 y0{0.0f};
+    f32 x1{0.0f};
+    f32 y1{0.0f};
+    u32 rgba{0xFFFF'FFFFu};
+    // Whether its end is at a marker.
+    bool is_snapped{false};
   };
 
   // Tracks dirty element indices for O(dirty) partial GPU buffer patching via a 16 KB staging buffer.
   struct DirtyPatches2D
   {
-    au::Vec<u32> cards;
-    au::Vec<u32> markers;
-    au::Vec<u32> beziers;
-    au::Vec<u32> primitives;
+    Vec<u32> cards;
+    Vec<u32> markers;
+    Vec<u32> beziers;
+    Vec<u32> primitives;
 
-    [[nodiscard]] auto has_any() const noexcept -> bool
+    [[nodiscard]] auto has_any() const -> bool
     {
       return !cards.empty() || !markers.empty() || !beziers.empty() || !primitives.empty();
     }
 
-    auto clear() noexcept -> void
+    auto clear() -> void
     {
       cards.clear();
       markers.clear();
@@ -201,17 +197,10 @@ export namespace iavis
   };
 
 
-  // Strided BVH view of a card array (see RectItems2D).
-  [[nodiscard]] inline auto card_items(au::Span<const Card2D> cards) noexcept -> RectItems2D
+  // The cards as rectangles for a tree.
+  [[nodiscard]] inline auto card_items(Span<const Card2D> AU_IN(cards) cards) -> RectItems2D AU_IN(cards)
   {
-    return RectItems2D{
-        .base = reinterpret_cast<const u8 *>(cards.data()),
-        .stride = sizeof(Card2D),
-        .count = static_cast<u32>(cards.size()),
-        .rect_offset = static_cast<u32>(offsetof(Card2D, x)),
-        .rgba_offset = static_cast<u32>(offsetof(Card2D, header_rgba)),
-        .flags_offset = static_cast<u32>(offsetof(Card2D, flags)),
-    };
+    return RectItems2D(cards, &Card2D::x, &Card2D::header_rgba, &Card2D::flags);
   }
 
   // When LiveRectIndex2D folds pending changes into a fresh BVH.
@@ -242,59 +231,61 @@ public:
     auto build(const RectItems2D &items, u32 hidden_mask) -> void;
 
     // Takes a tree built elsewhere (for example loaded from a file) for the current items.
-    auto adopt(FlatBvh &&bvh, u32 hidden_mask) -> void;
+    auto adopt(FlatBvh bvh, u32 hidden_mask) -> void;
 
-    // Call after an item's rectangle or hidden flag changed, or after appending it. `structural`
+    // Call after an item's rectangle or hidden flag changed, or after appending it. `is_structural`
     // (added / hidden / restored) counts toward the rebuild policy; plain moves don't.
-    auto update_item(u32 item, const RectItems2D &items, bool structural, u64 now_ns) -> void;
+    auto update_item(u32 item, const RectItems2D &items, bool is_structural, u64 now_ns) -> void;
 
-    auto query_frustum(const Aabb2D &frustum, u32 max_items, const RectItems2D &items, au::Vec<u32> &out) const
-        -> void;
+    // Replaces what is in `out`.
+    auto query_into(const Aabb2D &area, u32 max_count, const RectItems2D &items, Vec<u32> &out) const -> void;
 
     // Topmost (highest index) visible item under the point, or INVALID_INDEX.
     [[nodiscard]] auto hit_test(f32 wx, f32 wy, const RectItems2D &items) const -> u32;
 
     // BVH clusters plus each pending item as its own single-item cluster.
-    auto query_lod2_clusters(const Aabb2D &frustum, f32 zoom, f32 cluster_px_threshold, u32 max_clusters,
-                             const RectItems2D &items, au::Vec<Cluster2D> &out) const -> void;
+    auto clusters_into(const Aabb2D &area, f32 zoom, f32 max_pixels, u32 max_count, const RectItems2D &items,
+                       Vec<Cluster2D> &out) const -> void;
 
-    // Rebuilds if the policy says so; returns true if it did. `interacting` (a drag in progress)
+    // Rebuilds if the policy says so; returns true if it did. `is_interacting` (a drag in progress)
     // postpones everything except the forced rebuild.
-    auto rebuild_if_due(const RectItems2D &items, u32 live_items, bool interacting, u64 now_ns) -> bool;
+    auto rebuild_if_due(const RectItems2D &items, u32 live_items, bool is_interacting, u64 now_ns) -> bool;
 
-    [[nodiscard]] auto bvh() const noexcept -> const FlatBvh &
+    [[nodiscard]] auto bvh() const -> const FlatBvh &AU_IN(self)
     {
       return m_bvh;
     }
 
-    [[nodiscard]] auto pending_items() const noexcept -> au::Span<const u32>
+    [[nodiscard]] auto pending_items() const -> Span<const u32> AU_IN(self)
     {
-      return au::Span<const u32>(m_pending.data(), m_pending.size());
+      return m_pending;
     }
 
-    [[nodiscard]] auto pending_changes() const noexcept -> u32
+    [[nodiscard]] auto pending_changes() const -> u32
     {
       return m_pending_changes;
     }
 
-    [[nodiscard]] auto in_tree(u32 item) const noexcept -> bool
+    [[nodiscard]] auto in_tree(u32 item) const -> bool
     {
       return item < m_bvh.item_to_leaf.size() && m_bvh.item_to_leaf[item] != INVALID_INDEX;
     }
 
-    [[nodiscard]] auto last_build_ms() const noexcept -> f32
+    [[nodiscard]] auto last_build_ms() const -> f32
     {
       return m_last_build_ms;
     }
 
-    [[nodiscard]] auto memory_bytes() const noexcept -> usize
+    [[nodiscard]] auto memory_size() const -> usize
     {
-      return m_bvh.memory_bytes() + m_pending.capacity() * sizeof(u32);
+      return m_bvh.memory_size() + m_pending.capacity() * sizeof(u32);
     }
 
 private:
+    [[nodiscard]] auto is_visible(u32 item, const RectItems2D &items) const -> bool;
+
     FlatBvh m_bvh;
-    au::Vec<u32> m_pending;
+    Vec<u32> m_pending;
     u32 m_hidden_mask = CARD_FLAG_HIDDEN;
     u32 m_pending_changes = 0;
     u64 m_last_change_ns = 0;
@@ -316,24 +307,24 @@ private:
   {
 public:
     // --- Render records ---
-    au::Vec<Card2D> cards;
-    au::Vec<Marker2D> markers;
-    au::Vec<Bezier2D> beziers;
+    Vec<Card2D> cards;
+    Vec<Marker2D> markers;
+    Vec<Bezier2D> beziers;
 
     // --- Per-connector columns ---
-    au::Vec<u32> bezier_src_marker;
-    au::Vec<u32> bezier_dst_marker;
+    Vec<u32> bezier_src_marker;
+    Vec<u32> bezier_dst_marker;
 
     // --- Per-marker column: live connectors attached (drives MARKER_FLAG_CONNECTED) ---
-    au::Vec<u32> marker_links;
+    Vec<u32> marker_links;
 
     // --- Card -> connector incidence: CSR built by finalize() plus an overflow map for later links ---
-    au::Vec<u32> card_adj_offset;
-    au::Vec<u32> card_adj;
-    au::HashMap<u32, au::Vec<u32>> card_adj_extra;
+    Vec<u32> card_adj_offset;
+    Vec<u32> card_adj;
+    HashMap<u32, Vec<u32>> card_adj_extra;
 
     // --- Selection: ordered card list; `primary` is the most recently added (INVALID_INDEX if none) ---
-    au::Vec<u32> selection;
+    Vec<u32> selection;
     u32 primary = INVALID_INDEX;
 
     LiveRectIndex2D index;
@@ -348,38 +339,38 @@ public:
     auto add_connector(u32 src_marker, u32 dst_marker, u32 rgba, u32 flags = 0u) -> u32;
 
     // Recomputes connector endpoints, link counts and the incidence CSR, and builds the BVH (unless
-    // `build_index` is false, for a caller that adopts a saved tree). Call it on an empty scene too
+    // `builds_index` is false, for a caller that adopts a saved tree). Call it on an empty scene too
     // before editing it, so later additions are linked and patched incrementally.
-    auto finalize(bool build_index = true) -> void;
+    auto finalize(bool builds_index = true) -> void;
 
-    [[nodiscard]] auto card_count() const noexcept -> u32
+    [[nodiscard]] auto card_count() const -> u32
     {
       return static_cast<u32>(cards.size());
     }
 
-    [[nodiscard]] auto marker_count() const noexcept -> u32
+    [[nodiscard]] auto marker_count() const -> u32
     {
       return static_cast<u32>(markers.size());
     }
 
-    [[nodiscard]] auto connector_count() const noexcept -> u32
+    [[nodiscard]] auto connector_count() const -> u32
     {
       return static_cast<u32>(beziers.size());
     }
 
-    [[nodiscard]] auto is_card_live(u32 card) const noexcept -> bool
+    [[nodiscard]] auto is_card_live(u32 card) const -> bool
     {
       return card < cards.size() && (cards[card].flags & CARD_FLAG_HIDDEN) == 0u;
     }
 
-    [[nodiscard]] auto is_connector_live(u32 b) const noexcept -> bool
+    [[nodiscard]] auto is_connector_live(u32 b) const -> bool
     {
       return b < beziers.size() && (beziers[b].flags & BEZIER_FLAG_HIDDEN) == 0u;
     }
 
-    [[nodiscard]] auto card_items() const noexcept -> RectItems2D
+    [[nodiscard]] auto card_items() const -> RectItems2D AU_IN(self)
     {
-      return iavis::card_items(au::Span<const Card2D>(cards.data(), cards.size()));
+      return iavis::card_items(cards);
     }
 
     // Invokes fn(u32 connector) for every live connector touching `card`.
@@ -394,9 +385,9 @@ public:
             fn(card_adj[k]);
         }
       }
-      if (const auto *extra = card_adj_extra.find(card))
+      if (const auto extra = card_adj_extra.get(card))
       {
-        for (u32 b : *extra)
+        for (const u32 b : extra->get())
         {
           if (is_connector_live(b))
             fn(b);
@@ -409,16 +400,16 @@ public:
     // Moves the card's top-left corner; its markers and attached connector ends follow.
     auto move_card(u32 card, f32 x, f32 y, u64 now_ns = 0) -> bool;
 
-    // Hides the card and every live connector touching it; returns those connectors so a caller
-    // can restore them (restore the card first). Returns false if it was already hidden.
-    auto hide_card(u32 card, au::Vec<u32> *hidden_connectors = nullptr, u64 now_ns = 0) -> bool;
+    // Hides the card and every live connector touching it. Returns those connectors, so that they can be restored after
+    // the card, or nothing if it was hidden already.
+    auto hide_card(u32 card, u64 now_ns = 0) -> Option<Vec<u32>>;
     auto restore_card(u32 card, u64 now_ns = 0) -> bool;
     auto hide_connector(u32 b) -> bool;
     // Refuses unless both end cards are live.
     auto restore_connector(u32 b) -> bool;
 
     // --- Selection (keeps CARD_FLAG_SELECTED on cards and BEZIER_FLAG_HIGHLIGHT on their connectors) ---
-    [[nodiscard]] auto is_selected(u32 card) const noexcept -> bool
+    [[nodiscard]] auto is_selected(u32 card) const -> bool
     {
       return card < cards.size() && (cards[card].flags & CARD_FLAG_SELECTED) != 0u;
     }
@@ -438,11 +429,11 @@ public:
     template<typename Filter>
     [[nodiscard]] auto pick_marker(f32 wx, f32 wy, f32 radius, Filter &&filter) const -> u32
     {
-      const Aabb2D box{wx - radius, wy - radius, wx + radius, wy + radius};
-      index.query_frustum(box, 64u, card_items(), m_scratch);
+      Vec<u32> near;
+      index.query_into({wx - radius, wy - radius, wx + radius, wy + radius}, 64, card_items(), near);
       u32 best = INVALID_INDEX;
       f32 best_d2 = radius * radius;
-      for (u32 card : m_scratch)
+      for (const u32 card : near)
       {
         if (!is_card_live(card))
           continue;
@@ -474,7 +465,7 @@ public:
 
     static constexpr u32 LINEAR_PICK_LIMIT = 16384u;
 
-    [[nodiscard]] auto memory_bytes() const noexcept -> usize;
+    [[nodiscard]] auto memory_size() const -> usize;
 
 private:
     auto set_selected_flag(u32 card, bool on) -> void;
@@ -482,7 +473,6 @@ private:
     auto add_marker_link(u32 m, i32 delta) -> void;
     auto update_connector_ends(u32 b) -> void;
 
-    mutable au::Vec<u32> m_scratch; // picking candidates
-    bool m_finalized = false;
+    bool m_is_finalized{false};
   };
 } // namespace iavis

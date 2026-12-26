@@ -7,17 +7,14 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-/**
- * @file scene2d.cpp
- * @brief LiveRectIndex2D (BVH with pending items and a rebuild policy) and Scene2D editing.
- */
+// Editing a scene, and the tree of rectangles that stays correct meanwhile.
 
 module;
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 #include <algorithm>
-#include <cstddef>
 #include <utility>
 
 module iavis.scene2d;
@@ -26,14 +23,32 @@ namespace iavis
 {
   namespace
   {
-    [[nodiscard]] auto now_or(u64 now_ns) -> u64
+    auto has(Span<const u32> values, u32 value) -> bool
     {
-      return now_ns != 0 ? now_ns : au::time::monotonic_ns();
+      for (const u32 other : values)
+      {
+        if (other == value)
+          return true;
+      }
+      return false;
     }
 
-    [[nodiscard]] auto overlaps(const Aabb2D &a, const Aabb2D &b) noexcept -> bool
+    // The rest keeps its order.
+    auto remove_from(Vec<u32> &values, u32 value) -> void
     {
-      return a.max_x >= b.min_x && a.min_x <= b.max_x && a.max_y >= b.min_y && a.min_y <= b.max_y;
+      usize kept = 0;
+      for (usize i = 0; i < values.size(); ++i)
+      {
+        const u32 other = values[i];
+        if (other != value)
+          values[kept++] = other;
+      }
+      values.resize(kept);
+    }
+
+    [[nodiscard]] auto now_or(u64 now_ns) -> u64
+    {
+      return now_ns != 0 ? now_ns : time::monotonic_ns();
     }
   } // namespace
 
@@ -48,15 +63,15 @@ namespace iavis
 
   auto LiveRectIndex2D::build(const RectItems2D &items, u32 hidden_mask) -> void
   {
-    const u64 t0 = au::time::monotonic_ns();
+    const u64 t0 = time::monotonic_ns();
     m_hidden_mask = hidden_mask;
-    m_bvh.build_items(items, hidden_mask);
+    m_bvh.build(items, hidden_mask);
     m_pending.clear();
     m_pending_changes = 0;
-    m_last_build_ms = static_cast<f32>(au::time::monotonic_ns() - t0) * 1e-6f;
+    m_last_build_ms = static_cast<f32>(time::monotonic_ns() - t0) * 1e-6f;
   }
 
-  auto LiveRectIndex2D::adopt(FlatBvh &&bvh, u32 hidden_mask) -> void
+  auto LiveRectIndex2D::adopt(FlatBvh bvh, u32 hidden_mask) -> void
   {
     m_bvh = std::move(bvh);
     m_hidden_mask = hidden_mask;
@@ -65,76 +80,74 @@ namespace iavis
     m_last_build_ms = 0.0f;
   }
 
-  auto LiveRectIndex2D::update_item(u32 item, const RectItems2D &items, bool structural, u64 now_ns) -> void
+  auto LiveRectIndex2D::update_item(u32 item, const RectItems2D &items, bool is_structural, u64 now_ns) -> void
   {
-    if (structural)
+    if (is_structural)
     {
       ++m_pending_changes;
       m_last_change_ns = now_or(now_ns);
     }
-    if (m_bvh.refit_item(item, items, m_hidden_mask))
-      return;
-    if (std::find(m_pending.begin(), m_pending.end(), item) == m_pending.end())
+    if (!m_bvh.refit(item, items, m_hidden_mask) && !has(m_pending, item))
       m_pending.push_back(item);
   }
 
-  auto LiveRectIndex2D::query_frustum(const Aabb2D &frustum, u32 max_items, const RectItems2D &items,
-                                      au::Vec<u32> &out) const -> void
+  auto LiveRectIndex2D::is_visible(u32 item, const RectItems2D &items) const -> bool
   {
-    m_bvh.query_frustum(frustum, max_items, out);
-    for (u32 item : m_pending)
+    return item < items.count() && (items.flags(item) & m_hidden_mask) == 0;
+  }
+
+  auto LiveRectIndex2D::query_into(const Aabb2D &area, u32 max_count, const RectItems2D &items, Vec<u32> &out) const
+      -> void
+  {
+    m_bvh.query_into(area, max_count, out);
+    for (const u32 item : m_pending)
     {
-      if (out.size() >= max_items)
-        break;
-      if (item >= items.count || (items.flags(item) & m_hidden_mask) != 0u)
-        continue;
-      if (overlaps(items.rect(item), frustum))
+      if (out.size() >= max_count)
+        return;
+      if (is_visible(item, items) && items.rect(item).intersects(area))
         out.push_back(item);
     }
   }
 
   auto LiveRectIndex2D::hit_test(f32 wx, f32 wy, const RectItems2D &items) const -> u32
   {
-    u32 best = m_bvh.hit_test_items(wx, wy, items, m_hidden_mask);
-    for (u32 item : m_pending)
+    u32 best = m_bvh.hit_test(wx, wy, items, m_hidden_mask);
+    for (const u32 item : m_pending)
     {
-      if (item >= items.count || (items.flags(item) & m_hidden_mask) != 0u)
-        continue;
-      const Aabb2D r = items.rect(item);
-      if (wx >= r.min_x && wx <= r.max_x && wy >= r.min_y && wy <= r.max_y && (best == INVALID_INDEX || item > best))
+      const bool is_better = best == INVALID_INDEX || item > best;
+      if (is_better && is_visible(item, items) && items.rect(item).contains(wx, wy))
         best = item;
     }
     return best;
   }
 
-  auto LiveRectIndex2D::query_lod2_clusters(const Aabb2D &frustum, f32 zoom, f32 cluster_px_threshold,
-                                            u32 max_clusters, const RectItems2D &items,
-                                            au::Vec<Cluster2D> &out) const -> void
+  auto LiveRectIndex2D::clusters_into(const Aabb2D &area, f32 zoom, f32 max_pixels, u32 max_count,
+                                      const RectItems2D &items, Vec<Cluster2D> &out) const -> void
   {
-    m_bvh.query_lod2_clusters(frustum, zoom, cluster_px_threshold, max_clusters, out);
-    for (u32 item : m_pending)
+    m_bvh.clusters_into(area, zoom, max_pixels, max_count, out);
+    for (const u32 item : m_pending)
     {
-      if (out.size() >= max_clusters)
-        break;
-      if (item >= items.count || (items.flags(item) & m_hidden_mask) != 0u)
+      if (out.size() >= max_count)
+        return;
+      if (!is_visible(item, items))
         continue;
-      const Aabb2D r = items.rect(item);
-      if (!overlaps(r, frustum))
+      const Aabb2D box = items.rect(item);
+      if (!box.intersects(area))
         continue;
-      out.push_back(Cluster2D{
-          .min_x = r.min_x,
-          .min_y = r.min_y,
-          .max_x = r.max_x,
-          .max_y = r.max_y,
+      out.push_back({
+          .min_x = box.min_x,
+          .min_y = box.min_y,
+          .max_x = box.max_x,
+          .max_y = box.max_y,
           .avg_rgba = items.rgba(item),
-          .item_count = 1u,
+          .item_count = 1,
           .density = 1.0f,
-          .pad = 0u,
+          .pad = 0,
       });
     }
   }
 
-  auto LiveRectIndex2D::rebuild_if_due(const RectItems2D &items, u32 live_items, bool interacting, u64 now_ns)
+  auto LiveRectIndex2D::rebuild_if_due(const RectItems2D &items, u32 live_items, bool is_interacting, u64 now_ns)
       -> bool
   {
     if (m_pending_changes == 0 && m_pending.empty())
@@ -144,7 +157,7 @@ namespace iavis
     if (pending < policy.force_pending_items)
     {
       const bool idle = now_ns >= m_last_change_ns && now_ns - m_last_change_ns >= policy.idle_ns;
-      if (interacting || !idle)
+      if (is_interacting || !idle)
         return false;
       // Big trees cost real time to rebuild (~11 ms at 1M), so wait until it buys something.
       const bool worth = live_items <= policy.free_rebuild_items || pending >= policy.min_pending_items ||
@@ -173,14 +186,14 @@ namespace iavis
     primary = INVALID_INDEX;
     index.clear();
     dirty.clear();
-    m_finalized = false;
+    m_is_finalized = false;
   }
 
   auto Scene2D::add_card(const Card2D &card) -> u32
   {
     const u32 id = static_cast<u32>(cards.size());
     cards.push_back(card);
-    if (m_finalized)
+    if (m_is_finalized)
     {
       dirty.cards.push_back(id);
       index.update_item(id, card_items(), true, 0);
@@ -193,7 +206,7 @@ namespace iavis
     const u32 id = static_cast<u32>(markers.size());
     markers.push_back(marker);
     marker_links.push_back(0u);
-    if (m_finalized)
+    if (m_is_finalized)
       dirty.markers.push_back(id);
     return id;
   }
@@ -201,22 +214,25 @@ namespace iavis
   auto Scene2D::add_connector(u32 src_marker, u32 dst_marker, u32 rgba, u32 flags) -> u32
   {
     const u32 id = static_cast<u32>(beziers.size());
-    const u32 mc = marker_count();
-    const Marker2D *src = (src_marker < mc) ? &markers[src_marker] : nullptr;
-    const Marker2D *dst = (dst_marker < mc) ? &markers[dst_marker] : nullptr;
-    beziers.push_back(Bezier2D{
-        .x0 = src ? src->world_x : 0.0f,
-        .y0 = src ? src->world_y : 0.0f,
-        .x1 = dst ? dst->world_x : 0.0f,
-        .y1 = dst ? dst->world_y : 0.0f,
-        .rgba = rgba,
-        .src_card = src ? marker_owner(*src) : INVALID_INDEX,
-        .dst_card = dst ? marker_owner(*dst) : INVALID_INDEX,
-        .flags = flags,
-    });
+    Bezier2D bezier{.rgba = rgba, .src_card = INVALID_INDEX, .dst_card = INVALID_INDEX, .flags = flags};
+    if (src_marker < markers.size())
+    {
+      const Marker2D &from = markers[src_marker];
+      bezier.x0 = from.world_x;
+      bezier.y0 = from.world_y;
+      bezier.src_card = marker_owner(from);
+    }
+    if (dst_marker < markers.size())
+    {
+      const Marker2D &to = markers[dst_marker];
+      bezier.x1 = to.world_x;
+      bezier.y1 = to.world_y;
+      bezier.dst_card = marker_owner(to);
+    }
+    beziers.push_back(bezier);
     bezier_src_marker.push_back(src_marker);
     bezier_dst_marker.push_back(dst_marker);
-    if (m_finalized)
+    if (m_is_finalized)
     {
       link_connector(id);
       if (is_connector_live(id))
@@ -230,7 +246,7 @@ namespace iavis
     return id;
   }
 
-  auto Scene2D::finalize(bool build_index) -> void
+  auto Scene2D::finalize(bool builds_index) -> void
   {
     const u32 n = card_count();
     const u32 mc = marker_count();
@@ -279,7 +295,7 @@ namespace iavis
     for (u32 i = 0; i < n; ++i)
       card_adj_offset[i + 1u] += card_adj_offset[i];
     card_adj.resize(card_adj_offset[n]);
-    au::Vec<u32> cursor = card_adj_offset;
+    Vec<u32> cursor = card_adj_offset;
     for (u32 b = 0; b < e; ++b)
     {
       const Bezier2D &z = beziers[b];
@@ -289,27 +305,16 @@ namespace iavis
         card_adj[cursor[z.dst_card]++] = b;
     }
 
-    if (build_index)
+    if (builds_index)
       index.build(card_items(), CARD_FLAG_HIDDEN);
     else
       index.clear();
-    m_finalized = true;
+    m_is_finalized = true;
   }
 
   auto Scene2D::link_connector(u32 b) -> void
   {
-    auto append = [&](u32 card) {
-      if (auto *vec = card_adj_extra.find(card))
-      {
-        vec->push_back(b);
-      }
-      else
-      {
-        au::Vec<u32> fresh;
-        fresh.push_back(b);
-        card_adj_extra.insert_or_assign(card, std::move(fresh));
-      }
-    };
+    const auto append = [&](u32 card) { card_adj_extra[card].push_back(b); };
     const Bezier2D &z = beziers[b];
     if (z.src_card < card_count())
       append(z.src_card);
@@ -403,26 +408,22 @@ namespace iavis
     return true;
   }
 
-  auto Scene2D::hide_card(u32 card, au::Vec<u32> *hidden_connectors, u64 now_ns) -> bool
+  auto Scene2D::hide_card(u32 card, u64 now_ns) -> Option<Vec<u32>>
   {
     if (!is_card_live(card))
-      return false;
+      return nullopt;
 
-    au::Vec<u32> attached;
+    Vec<u32> attached;
     for_each_connector(card, [&](u32 b) { attached.push_back(b); });
-    for (u32 b : attached)
-    {
+    for (const u32 b : attached)
       hide_connector(b);
-      if (hidden_connectors)
-        hidden_connectors->push_back(b);
-    }
 
     cards[card].flags |= CARD_FLAG_HIDDEN;
     dirty.cards.push_back(card);
     index.update_item(card, card_items(), true, now_ns);
     if (is_selected(card))
       prune_selection();
-    return true;
+    return attached;
   }
 
   auto Scene2D::restore_card(u32 card, u64 now_ns) -> bool
@@ -487,7 +488,7 @@ namespace iavis
       return;
     if (is_selected(card))
     {
-      selection.erase(std::find(selection.begin(), selection.end(), card));
+      remove_from(selection, card);
       set_selected_flag(card, false);
       primary = selection.empty() ? INVALID_INDEX : selection.back();
     }
@@ -529,7 +530,7 @@ namespace iavis
       if (!is_connector_live(b))
         return;
       const Bezier2D &z = beziers[b];
-      const Aabb2D box = compute_bezier_aabb(z.x0, z.y0, z.x1, z.y1);
+      const Aabb2D box = bezier_bounds(z.x0, z.y0, z.x1, z.y1);
       if (wx < box.min_x - threshold || wx > box.max_x + threshold || wy < box.min_y - threshold ||
           wy > box.max_y + threshold)
         return;
@@ -549,8 +550,9 @@ namespace iavis
     }
 
     // Large scenes: only connectors touching cards near the point.
-    index.query_frustum(search_box, 4096u, card_items(), m_scratch);
-    for (u32 card : m_scratch)
+    Vec<u32> near;
+    index.query_into(search_box, 4096, card_items(), near);
+    for (const u32 card : near)
     {
       if (is_card_live(card))
         for_each_connector(card, test);
@@ -558,7 +560,7 @@ namespace iavis
     return best;
   }
 
-  auto Scene2D::memory_bytes() const noexcept -> usize
+  auto Scene2D::memory_size() const -> usize
   {
     usize bytes = 0;
     bytes += cards.capacity() * sizeof(Card2D);
@@ -568,7 +570,7 @@ namespace iavis
     bytes += marker_links.capacity() * sizeof(u32);
     bytes += (card_adj_offset.capacity() + card_adj.capacity()) * sizeof(u32);
     bytes += selection.capacity() * sizeof(u32);
-    bytes += index.memory_bytes();
+    bytes += index.memory_size();
     return bytes;
   }
 } // namespace iavis

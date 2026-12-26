@@ -7,133 +7,89 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
+// A cube that casts its shadow on the floor, from a light that goes around it.
+
+#include "../../common/window.hpp"
+
 #include <auxid/macros.hpp>
+
 #include <cmath>
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
 
 import auxid;
 import iamath;
 import iavis;
 
-namespace iavis
+using namespace au;
+using namespace iamath;
+
+namespace
 {
-  using namespace au;
-  using namespace iamath;
-
-  auto main() -> Result<void>
+  auto set_projection(iavis::Context &context) -> void
   {
-    auto &logger = auxid::get_thread_logger();
+    const iavis::Size size = context.screen_size();
+    const f32 aspect = static_cast<f32>(size.width) / static_cast<f32>(size.height);
+    context.set_projection(
+        perspective(Angle::from_degrees(45.0f), aspect, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
+  }
 
-    iavis::ContextCreateInfo init_info{
-        .debug_mode = true,
-        .surface_width = 800,
-        .surface_height = 600,
-        .surface_creation_callback = [](void *instance_handle, void *user_data) -> void * {
-          VkSurfaceKHR surface;
-          const auto window = static_cast<SDL_Window *>(user_data);
-          SDL_Vulkan_CreateSurface(window, static_cast<VkInstance>(instance_handle), nullptr, &surface);
-          return surface;
-        },
-        .surface_creation_callback_user_data = nullptr,
-    };
+  auto run() -> Result<void>
+  {
+    Window window("IAVis: Shadows");
+    if (window.handle() == nullptr)
+      return fail("no window: {}", Window::last_error());
 
-    SDL_Window *window{};
+    // SAFETY: the window was made before the context, so it is gone after it.
+    AU_UNSAFE const iavis::SurfaceOptions surface{.create = Window::create_surface, .user_data = window.handle()};
+    auto context = AU_TRY(iavis::Context::create({
+        .app_name = "Shadows",
+        .has_validation = true,
+        .width = Window::WIDTH,
+        .height = Window::HEIGHT,
+        .surface = surface,
+    }));
+    set_projection(context);
+    context.set_view(look_at(vec3(0.0f, 4.0f, 8.0f), vec3(0.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
 
-    if (!SDL_Init(SDL_INIT_VIDEO))
-      return fail("failed to initialize SDL '{}'", SDL_GetError());
+    auto scene = AU_TRY(context.create_scene());
+    const auto texture = AU_TRY(scene.load_texture("examples/res/Rock063_1K-JPG_Color.jpg"));
+    const auto material = AU_TRY(scene.create_material({.texture = texture}));
+    const auto cube = AU_TRY(scene.create_entity(scene.cube_geometry(), material));
+    AU_TRY_DISCARD(scene.create_entity(scene.cube_geometry(), material,
+                                       compose(vec3(0.0f, -1.0f, 0.0f), quat(), vec3(10.0f, 0.2f, 10.0f))));
+    context.set_background_color({0.1f, 0.1f, 0.1f});
+    context.set_has_shadows(true);
 
-    window = SDL_CreateWindow("IAVis Shadows Example", init_info.surface_width, init_info.surface_height,
-                              SDL_WINDOW_RESIZABLE | SDL_WINDOW_VULKAN);
-
-    if (!window)
-      return fail("failed to create SDL window '{}'", SDL_GetError());
-
-    init_info.surface_creation_callback_user_data = window;
-
-    AU_TRY_VAR(instance, iavis::create_context(init_info));
-    AU_TRY_VAR(scene, iavis::create_scene(instance));
-
-    iavis::set_background_color(instance, {0.1f, 0.1f, 0.1f});
-
-    SDL_ShowWindow(window);
-
-    AU_TRY_VAR(texture, iavis::create_texture_from_file(scene, "examples/res/Rock063_1K-JPG_Color.jpg"));
-    AU_TRY_VAR(material, iavis::create_material(scene, texture, {1.0f, 1.0f, 1.0f}));
-
-    iavis::set_projection_matrix(
-        instance,
-        perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
-    iavis::set_view_matrix(
-        instance, look_at(vec3(0.0f, 4.0f, 8.0f), vec3(0.0f, 0.0f, 0.0f), vec3(0.0f, 1.0f, 0.0f)).value_or(mat4{}));
-
-    // Floor plane
-    const auto cube_geom = iavis::get_cube_geometry(scene);
-    AU_TRY_VAR(floor_entity, iavis::add_entity(scene, cube_geom, material));
-    iavis::set_entity_transform(scene, floor_entity,
-                                compose(vec3(0.0f, -1.0f, 0.0f), quat(), vec3(10.0f, 0.2f, 10.0f)));
-
-    // Floating cube
-    AU_TRY_VAR(cube_entity, iavis::add_entity(scene, cube_geom, material));
-
-    // We will use 1 dynamic light for shadows
-    iavis::set_light_count(instance, 1);
-    iavis::set_shadow_mapping_enabled(instance, true);
-
-    logger.info("successfully initialized the engine for shadows example");
-
-    bool running = true;
-    f32 delta_time = 0.0f;
-    f32 last_frame = 0.0f;
-    while (running)
+    while (window.handle_events())
     {
-      SDL_Event event;
-      while (SDL_PollEvent(&event))
+      if (int width = 0, height = 0; window.take_new_size(width, height))
       {
-        if ((event.type == SDL_EVENT_QUIT) ||
-            ((event.type == SDL_EVENT_KEY_DOWN) && (event.key.scancode == SDL_SCANCODE_ESCAPE)))
-          running = false;
+        AU_TRY_DISCARD(context.resize(static_cast<u32>(width), static_cast<u32>(height)));
+        set_projection(context);
       }
 
-      const auto current_frame = static_cast<f32>(SDL_GetTicks()) / 1000.0f;
-      delta_time = current_frame - last_frame;
-      last_frame = current_frame;
+      const f32 seconds = Window::seconds();
+      const iavis::Light lights[] = {{
+          .position = vec3(std::sin(seconds) * 5.0f, 4.0f, std::cos(seconds) * 5.0f),
+          .ambient = filled(0.1f),
+      }};
+      AU_TRY_DISCARD(context.set_lights(lights));
 
-      // Update Light 0 (White rotating, casting shadows)
-      vec3 light_pos = vec3(std::sin(current_frame * 1.0f) * 5.0f, 4.0f, std::cos(current_frame * 1.0f) * 5.0f);
-      iavis::set_light(instance, 0, light_pos, vec3(0.0f, 0.0f, 0.0f), filled(0.1f), filled(1.0f), filled(1.0f));
-
-      // Rotate the floating cube
-      iavis::set_entity_transform(
-          scene, cube_entity,
-          compose(vec3(0.0f, 1.0f, 0.0f),
-                  rotation_around(vec3(0.5f, 1.0f, 0.2f), Angle::from_degrees(current_frame * 45.0f)).value_or(quat{}),
-                  filled(1.0f)));
-
-      iavis::render_scene(scene);
+      const quat rotation =
+          rotation_around(vec3(0.5f, 1.0f, 0.2f), Angle::from_degrees(seconds * 45.0f)).value_or(quat{});
+      AU_TRY_DISCARD(scene.set_entity_transform(cube, compose(vec3(0.0f, 1.0f, 0.0f), rotation, filled(1.0f))));
+      AU_TRY_DISCARD(scene.draw());
     }
-
-    logger.info("cleanly exited the engine");
-
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-
     return {};
   }
-} // namespace iavis
+} // namespace
 
-int main(int argc, char *argv[])
+auto main() -> int
 {
-  AU_UNUSED(argc);
-  AU_UNUSED(argv);
-
-  au::auxid::MainThreadGuard _thread_guard;
-
-  if (const auto res = iavis::main(); res.is_err())
+  const auxid::MainThreadGuard guard;
+  if (const auto result = run(); result.is_err())
   {
-    au::auxid::get_thread_logger().error("{}", res.unwrap_err().describe());
-    return -1;
+    auxid::get_thread_logger().error("{}", result.unwrap_err().describe());
+    return 1;
   }
-
   return 0;
 }

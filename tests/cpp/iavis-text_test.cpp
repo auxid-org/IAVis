@@ -33,8 +33,8 @@ namespace
 
     auto test_atlas() -> bool
     {
-      const SdfAtlasInfo atlas = get_default_sdf_atlas();
-      if (!check(atlas.pixels != nullptr, "atlas pixels non-null"))
+      const SdfAtlasInfo atlas = default_sdf_atlas();
+      if (!check_eq(atlas.pixels.size(), usize(512 * 192), "one byte for each pixel"))
         return false;
       if (!check_eq(atlas.width, 512u, "atlas width 512"))
         return false;
@@ -59,8 +59,7 @@ namespace
         return false;
 
       Vec<GlyphQuad> glyphs;
-      emit_text("Node_01", 10.0f, 20.0f, 14.0f, 200.0f, pack_rgba8(255, 255, 255, 255), TextAlign::Left, 42u, 1024u,
-                glyphs);
+      append_text("Node_01", 10.0f, 20.0f, {.owner_id = 42}, glyphs);
       if (!check_eq(glyphs.size(), usize(7), "emits 7 glyphs"))
         return false;
       for (usize i = 0; i < glyphs.size(); ++i)
@@ -73,15 +72,20 @@ namespace
       }
 
       Vec<GlyphQuad> right_glyphs;
-      emit_text("ABC", 100.0f, 20.0f, 14.0f, 200.0f, 0xFFFFFFFFu, TextAlign::Right, INVALID_INDEX, 1024u, right_glyphs);
+      append_text("ABC", 100.0f, 20.0f, {.align = TextAlign::Right}, right_glyphs);
       if (!check_eq(right_glyphs.size(), usize(3), "right-aligned emits 3 glyphs"))
         return false;
       if (!check(right_glyphs[0].x < 100.0f, "right-aligned starts left of anchor x"))
         return false;
 
       Vec<GlyphQuad> capped;
-      emit_text("0123456789", 0.0f, 0.0f, 12.0f, 500.0f, 0xFFFFFFFFu, TextAlign::Left, 0u, 4u, capped);
+      append_text("0123456789", 0.0f, 0.0f, {.max_glyph_count = 4}, capped);
       if (!check_eq(capped.size(), usize(4), "max_glyphs cap respected"))
+        return false;
+
+      Vec<GlyphQuad> narrow;
+      append_text("0123456789", 0.0f, 0.0f, {.max_width = 30.0f}, narrow);
+      if (!check(!narrow.empty() && narrow.size() < 10, "what does not fit is left out"))
         return false;
       return true;
     }

@@ -99,9 +99,7 @@ namespace
     {
       Scene2D s;
       make_row(s);
-      Vec<u32> took;
-      if (!check(s.hide_card(1u, &took), "hide"))
-        return false;
+      const Vec<u32> took = s.hide_card(1u).value_or(Vec<u32>());
       if (!check_eq(took.size(), usize(2), "both connectors hidden with it"))
         return false;
       if (!check((s.markers[1].marker_flags & MARKER_FLAG_CONNECTED) == 0u, "far marker unlit"))
@@ -137,8 +135,7 @@ namespace
       make_row(s);
       s.cards[1].flags = with_card_shape(s.cards[1].flags, CardShape2D::Chamfer);
       s.beziers[0].flags |= BEZIER_FLAG_RAIL;
-      Vec<u32> took;
-      s.hide_card(1u, &took);
+      const Vec<u32> took = s.hide_card(1u).value_or(Vec<u32>());
       s.restore_card(1u);
       for (u32 b : took)
         s.restore_connector(b);
@@ -163,7 +160,7 @@ namespace
       s.toggle_selected(0u);
       if (!check((s.beziers[0].flags & BEZIER_FLAG_HIGHLIGHT) == 0u, "0->1 unlit"))
         return false;
-      s.hide_card(2u);
+      AU_UNUSED(s.hide_card(2u));
       if (!check(s.selection.empty() && !s.is_selected(2u), "hidden card leaves the selection"))
         return false;
       s.restore_card(2u);
@@ -196,15 +193,15 @@ namespace
       if (!check_eq(s.pick_card(950.0f, 30.0f), c, "pending card pickable"))
         return false;
       Vec<u32> vis;
-      s.index.query_frustum(Aabb2D{850.0f, -10.0f, 1050.0f, 70.0f}, 16u, s.card_items(), vis);
+      s.index.query_into(Aabb2D{850.0f, -10.0f, 1050.0f, 70.0f}, 16u, s.card_items(), vis);
       if (!check_eq(vis.size(), usize(1), "pending card in frustum query"))
         return false;
       if (!check_not(s.index.rebuild_if_due(s.card_items(), 4u, false, 0u), "not idle yet (time before the change)"))
         return false;
-      if (!check_not(s.index.rebuild_if_due(s.card_items(), 4u, true, au::time::monotonic_ns() + 10 * t),
+      if (!check_not(s.index.rebuild_if_due(s.card_items(), 4u, true, time::monotonic_ns() + 10 * t),
                      "interaction postpones"))
         return false;
-      if (!check(s.index.rebuild_if_due(s.card_items(), 4u, false, au::time::monotonic_ns() + 10 * t),
+      if (!check(s.index.rebuild_if_due(s.card_items(), 4u, false, time::monotonic_ns() + 10 * t),
                  "rebuild once idle"))
         return false;
       return check(s.index.pending_items().empty() && s.index.in_tree(c), "card folded into the tree");
@@ -217,27 +214,27 @@ namespace
       u32 layouts = 0;
       auto layout = [&](f32 ox, f32 oy, Vec<GlyphQuad> &dst) {
         ++layouts;
-        emit_text("Hello", ox + 5.0f, oy + 10.0f, 12.0f, 200.0f, 0xFFFFFFFFu, TextAlign::Left, 7u, 4096u, dst);
+        append_text("Hello", ox + 5.0f, oy + 10.0f, {.font_size = 12.0f, .owner_id = 7}, dst);
       };
       cache.begin_frame(1u);
-      cache.emit(7u, 42u, 100.0f, 100.0f, 4096u, out, layout);
+      cache.append(7u, 42u, 100.0f, 100.0f, 4096u, out, layout);
       const f32 first_x = out[0].x;
       out.clear();
       cache.begin_frame(1u);
-      cache.emit(7u, 42u, 130.0f, 100.0f, 4096u, out, layout);
+      cache.append(7u, 42u, 130.0f, 100.0f, 4096u, out, layout);
       if (!check_eq(layouts, 1u, "moved owner reuses the run") || !check_approx(out[0].x, first_x + 30.0f, "shifted"))
         return false;
       out.clear();
-      cache.emit(7u, 43u, 130.0f, 100.0f, 4096u, out, layout);
+      cache.append(7u, 43u, 130.0f, 100.0f, 4096u, out, layout);
       if (!check_eq(layouts, 2u, "new key lays out again"))
         return false;
       out.clear();
-      cache.emit(7u, 43u, 130.0f, 100.0f, 3u, out, layout);
+      cache.append(7u, 43u, 130.0f, 100.0f, 3u, out, layout);
       if (!check_eq(out.size(), usize(3), "cap respected"))
         return false;
       cache.begin_frame(2u);
       out.clear();
-      cache.emit(7u, 43u, 130.0f, 100.0f, 4096u, out, layout);
+      cache.append(7u, 43u, 130.0f, 100.0f, 4096u, out, layout);
       return check_eq(layouts, 3u, "new generation drops runs");
     }
   };

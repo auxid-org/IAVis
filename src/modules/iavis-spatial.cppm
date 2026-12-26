@@ -7,20 +7,17 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-/**
- * @file iavis-spatial.cppm
- * @brief 2D spatial primitives, precision f64 Camera2D, color packing, Bezier geometry, and Morton FlatBvh.
- * @module iavis.spatial
- */
+// Geometry for 2D scenes: the camera, boxes, curves, colors, and a tree that finds rectangles.
 
 module;
 
 #include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <cstring>
+#include <type_traits>
 
 export module iavis.spatial;
 
@@ -28,14 +25,7 @@ export import auxid;
 
 export namespace iavis
 {
-  using au::f32;
-  using au::f64;
-  using au::i32;
-  using au::u16;
-  using au::u32;
-  using au::u64;
-  using au::u8;
-  using au::usize;
+  using namespace au;
 
   inline constexpr u32 INVALID_INDEX = 0xFFFF'FFFFu;
 
@@ -43,13 +33,13 @@ export namespace iavis
   inline constexpr f32 DEFAULT_BEZIER_MIN_DX = 40.0f;
 
   // Packs R, G, B, A (0..255) into a little-endian ABGR u32 (fast unpack in WGSL & GLSL).
-  [[nodiscard]] constexpr auto pack_rgba8(u8 r, u8 g, u8 b, u8 a = 255u) noexcept -> u32
+  [[nodiscard]] constexpr auto pack_rgba8(u8 r, u8 g, u8 b, u8 a = 255u) -> u32
   {
     return static_cast<u32>(r) | (static_cast<u32>(g) << 8u) | (static_cast<u32>(b) << 16u) |
            (static_cast<u32>(a) << 24u);
   }
 
-  [[nodiscard]] constexpr auto parse_hex_digit(char c) noexcept -> i32
+  [[nodiscard]] constexpr auto parse_hex_digit(char c) -> i32
   {
     if (c >= '0' && c <= '9')
       return c - '0';
@@ -60,53 +50,37 @@ export namespace iavis
     return -1;
   }
 
-  // Parses "#RRGGBB", "#RRGGBBAA", or "#RGB" into packed RGBA8. Falls back to #555555.
-  [[nodiscard]] constexpr auto parse_hex_color(au::StringView sv) noexcept -> u32
+  // "#RRGGBB", "#RRGGBBAA" or "#RGB", also without the "#". Nothing if it is none of them.
+  [[nodiscard]] constexpr auto parse_hex_color(StringView text) -> Option<u32>
   {
-    if (!sv.empty() && sv[0] == '#')
-      sv = au::StringView(sv.data() + 1, sv.size() - 1);
+    if (!text.empty() && text[0] == '#')
+      text = text.substr(1);
+    const bool is_short = text.size() == 3;
+    if (!is_short && text.size() != 6 && text.size() != 8)
+      return nullopt;
 
-    if (sv.size() == 6 || sv.size() == 8)
+    u8 channels[4]{0, 0, 0, 255};
+    const usize digits = is_short ? 1 : 2;
+    for (usize i = 0; i < text.size() / digits; ++i)
     {
-      const i32 r0 = parse_hex_digit(sv[0]);
-      const i32 r1 = parse_hex_digit(sv[1]);
-      const i32 g0 = parse_hex_digit(sv[2]);
-      const i32 g1 = parse_hex_digit(sv[3]);
-      const i32 b0 = parse_hex_digit(sv[4]);
-      const i32 b1 = parse_hex_digit(sv[5]);
-      if (r0 >= 0 && r1 >= 0 && g0 >= 0 && g1 >= 0 && b0 >= 0 && b1 >= 0)
-      {
-        u8 a = 255u;
-        if (sv.size() == 8)
-        {
-          const i32 a0 = parse_hex_digit(sv[6]);
-          const i32 a1 = parse_hex_digit(sv[7]);
-          if (a0 >= 0 && a1 >= 0)
-            a = static_cast<u8>((a0 << 4) | a1);
-        }
-        return pack_rgba8(static_cast<u8>((r0 << 4) | r1), static_cast<u8>((g0 << 4) | g1),
-                          static_cast<u8>((b0 << 4) | b1), a);
-      }
+      const i32 high = parse_hex_digit(text[i * digits]);
+      const i32 low = parse_hex_digit(text[i * digits + digits - 1]);
+      if (high < 0 || low < 0)
+        return nullopt;
+      channels[i] = static_cast<u8>(high * 16 + low);
     }
-    else if (sv.size() == 3)
-    {
-      const i32 r = parse_hex_digit(sv[0]);
-      const i32 g = parse_hex_digit(sv[1]);
-      const i32 b = parse_hex_digit(sv[2]);
-      if (r >= 0 && g >= 0 && b >= 0)
-      {
-        return pack_rgba8(static_cast<u8>((r << 4) | r), static_cast<u8>((g << 4) | g), static_cast<u8>((b << 4) | b),
-                          255u);
-      }
-    }
-    return pack_rgba8(0x55, 0x55, 0x55, 0xFF);
+    return pack_rgba8(channels[0], channels[1], channels[2], channels[3]);
   }
 
+  // How much of a scene is drawn. The shaders know the numbers.
   enum class LodLevel : u32
   {
-    Lod0_Full = 0,    // Full SDF cards, markers, SDF text, smooth 24-seg Beziers
-    Lod1_Mid = 1,     // Fast flat colored rects, no text/markers, straight/low-seg Beziers
-    Lod2_Cluster = 2, // Aggregated BVH clusters / density heatmap
+    // Cards with markers and text.
+    Full = 0,
+    // Flat rectangles, and connectors of few pieces.
+    Simple = 1,
+    // Only the clusters of a FlatBvh.
+    Clusters = 2,
   };
 
   struct Aabb2D
@@ -116,32 +90,32 @@ export namespace iavis
     f32 max_x = -1e30f;
     f32 max_y = -1e30f;
 
-    [[nodiscard]] constexpr auto is_valid() const noexcept -> bool
+    [[nodiscard]] constexpr auto is_valid() const -> bool
     {
       return min_x <= max_x && min_y <= max_y;
     }
 
-    [[nodiscard]] constexpr auto width() const noexcept -> f32
+    [[nodiscard]] constexpr auto width() const -> f32
     {
       return max_x - min_x;
     }
 
-    [[nodiscard]] constexpr auto height() const noexcept -> f32
+    [[nodiscard]] constexpr auto height() const -> f32
     {
       return max_y - min_y;
     }
 
-    [[nodiscard]] constexpr auto center_x() const noexcept -> f32
+    [[nodiscard]] constexpr auto center_x() const -> f32
     {
       return 0.5f * (min_x + max_x);
     }
 
-    [[nodiscard]] constexpr auto center_y() const noexcept -> f32
+    [[nodiscard]] constexpr auto center_y() const -> f32
     {
       return 0.5f * (min_y + max_y);
     }
 
-    constexpr auto expand(f32 x0, f32 y0, f32 x1, f32 y1) noexcept -> void
+    constexpr auto expand(f32 x0, f32 y0, f32 x1, f32 y1) -> void
     {
       min_x = std::min(min_x, x0);
       min_y = std::min(min_y, y0);
@@ -149,7 +123,7 @@ export namespace iavis
       max_y = std::max(max_y, y1);
     }
 
-    constexpr auto expand(const Aabb2D &o) noexcept -> void
+    constexpr auto expand(const Aabb2D &o) -> void
     {
       min_x = std::min(min_x, o.min_x);
       min_y = std::min(min_y, o.min_y);
@@ -157,28 +131,28 @@ export namespace iavis
       max_y = std::max(max_y, o.max_y);
     }
 
-    [[nodiscard]] constexpr auto intersects(const Aabb2D &o) const noexcept -> bool
+    [[nodiscard]] constexpr auto intersects(const Aabb2D &o) const -> bool
     {
       return min_x <= o.max_x && max_x >= o.min_x && min_y <= o.max_y && max_y >= o.min_y;
     }
 
-    [[nodiscard]] constexpr auto contains(f32 px, f32 py) const noexcept -> bool
+    [[nodiscard]] constexpr auto contains(f32 px, f32 py) const -> bool
     {
       return px >= min_x && px <= max_x && py >= min_y && py <= max_y;
     }
   };
 
   // Compute tight AABB of a horizontal-tangent cubic Bezier curve.
-  [[nodiscard]] inline auto compute_bezier_aabb(f32 x0, f32 y0, f32 x1, f32 y1,
+  [[nodiscard]] inline auto bezier_bounds(f32 x0, f32 y0, f32 x1, f32 y1,
                                                 f32 curvature = DEFAULT_BEZIER_CURVATURE,
-                                                f32 min_dx = DEFAULT_BEZIER_MIN_DX) noexcept -> Aabb2D
+                                                f32 min_dx = DEFAULT_BEZIER_MIN_DX) -> Aabb2D
   {
     const f32 dx = std::max(std::fabs(x1 - x0) * curvature, min_dx);
     const f32 cx1 = x0 + dx;
     const f32 cx2 = x1 - dx;
     Aabb2D box{};
-    box.min_x = std::min({x0, x1, cx1, cx2}) - 4.0f;
-    box.max_x = std::max({x0, x1, cx1, cx2}) + 4.0f;
+    box.min_x = std::min(std::min(x0, x1), std::min(cx1, cx2)) - 4.0f;
+    box.max_x = std::max(std::max(x0, x1), std::max(cx1, cx2)) + 4.0f;
     box.min_y = std::min(y0, y1) - 4.0f;
     box.max_y = std::max(y0, y1) + 4.0f;
     return box;
@@ -187,7 +161,7 @@ export namespace iavis
   // Point-to-cubic-Bezier distance via 20-segment polyline projection.
   [[nodiscard]] inline auto distance_to_bezier(f32 px, f32 py, f32 x0, f32 y0, f32 x1, f32 y1,
                                                f32 curvature = DEFAULT_BEZIER_CURVATURE,
-                                               f32 min_dx = DEFAULT_BEZIER_MIN_DX) noexcept -> f32
+                                               f32 min_dx = DEFAULT_BEZIER_MIN_DX) -> f32
   {
     const f32 dx = std::max(std::fabs(x1 - x0) * curvature, min_dx);
     const f32 cx1 = x0 + dx;
@@ -231,14 +205,15 @@ export namespace iavis
   // 32-byte GPU-aligned LOD 2 BVH cluster / density heatmap block.
   struct alignas(16) Cluster2D
   {
-    f32 min_x;
-    f32 min_y;
-    f32 max_x;
-    f32 max_y;
-    u32 avg_rgba;
-    u32 item_count;
-    f32 density; // normalized [0.08..1.0]
-    u32 pad;
+    f32 min_x{0.0f};
+    f32 min_y{0.0f};
+    f32 max_x{0.0f};
+    f32 max_y{0.0f};
+    u32 avg_rgba{0};
+    u32 item_count{0};
+    // From 0.08 to 1.
+    f32 density{0.0f};
+    u32 pad{0};
   };
   static_assert(sizeof(Cluster2D) == 32);
 
@@ -255,20 +230,20 @@ export namespace iavis
     static constexpr f32 MIN_ZOOM = 0.0005f;
     static constexpr f32 MAX_ZOOM = 6.0f;
 
-    auto set_viewport(f32 css_w, f32 css_h, f32 device_pixel_ratio) noexcept -> void
+    auto set_viewport(f32 css_w, f32 css_h, f32 device_pixel_ratio) -> void
     {
       viewport_w = std::max(1.0f, css_w);
       viewport_h = std::max(1.0f, css_h);
       dpr = std::max(0.5f, device_pixel_ratio);
     }
 
-    auto pan_screen_delta(f32 dx_css, f32 dy_css) noexcept -> void
+    auto pan_screen_delta(f32 dx_css, f32 dy_css) -> void
     {
       origin_x -= static_cast<f64>(dx_css) / static_cast<f64>(zoom);
       origin_y -= static_cast<f64>(dy_css) / static_cast<f64>(zoom);
     }
 
-    auto zoom_at_screen(f32 screen_x, f32 screen_y, f32 zoom_factor) noexcept -> void
+    auto zoom_at_screen(f32 screen_x, f32 screen_y, f32 zoom_factor) -> void
     {
       const f64 wx = origin_x + static_cast<f64>(screen_x) / static_cast<f64>(zoom);
       const f64 wy = origin_y + static_cast<f64>(screen_y) / static_cast<f64>(zoom);
@@ -277,7 +252,7 @@ export namespace iavis
       origin_y = wy - static_cast<f64>(screen_y) / static_cast<f64>(zoom);
     }
 
-    auto fit_bounds(const Aabb2D &bounds, f32 padding_px = 48.0f) noexcept -> void
+    auto fit_bounds(const Aabb2D &bounds, f32 padding_px = 48.0f) -> void
     {
       if (!bounds.is_valid())
         return;
@@ -292,27 +267,27 @@ export namespace iavis
       origin_y = cy - 0.5 * static_cast<f64>(viewport_h) / static_cast<f64>(zoom);
     }
 
-    [[nodiscard]] auto screen_to_world_x(f32 sx) const noexcept -> f32
+    [[nodiscard]] auto screen_to_world_x(f32 sx) const -> f32
     {
       return static_cast<f32>(origin_x + static_cast<f64>(sx) / static_cast<f64>(zoom));
     }
 
-    [[nodiscard]] auto screen_to_world_y(f32 sy) const noexcept -> f32
+    [[nodiscard]] auto screen_to_world_y(f32 sy) const -> f32
     {
       return static_cast<f32>(origin_y + static_cast<f64>(sy) / static_cast<f64>(zoom));
     }
 
-    [[nodiscard]] auto world_to_screen_x(f32 wx) const noexcept -> f32
+    [[nodiscard]] auto world_to_screen_x(f32 wx) const -> f32
     {
       return static_cast<f32>((static_cast<f64>(wx) - origin_x) * static_cast<f64>(zoom));
     }
 
-    [[nodiscard]] auto world_to_screen_y(f32 wy) const noexcept -> f32
+    [[nodiscard]] auto world_to_screen_y(f32 wy) const -> f32
     {
       return static_cast<f32>((static_cast<f64>(wy) - origin_y) * static_cast<f64>(zoom));
     }
 
-    [[nodiscard]] auto visible_bounds(f32 margin_world = 0.0f) const noexcept -> Aabb2D
+    [[nodiscard]] auto visible_bounds(f32 margin_world = 0.0f) const -> Aabb2D
     {
       Aabb2D b{};
       b.min_x = static_cast<f32>(origin_x) - margin_world;
@@ -322,152 +297,158 @@ export namespace iavis
       return b;
     }
 
-    [[nodiscard]] auto compute_lod(f32 lod0_min_zoom = 0.35f, f32 lod1_min_zoom = 0.07f) const noexcept -> LodLevel
+    [[nodiscard]] auto lod_level(f32 full_from_zoom = 0.35f, f32 simple_from_zoom = 0.07f) const -> LodLevel
     {
-      if (zoom >= lod0_min_zoom)
-        return LodLevel::Lod0_Full;
-      if (zoom >= lod1_min_zoom)
-        return LodLevel::Lod1_Mid;
-      return LodLevel::Lod2_Cluster;
+      if (zoom >= full_from_zoom)
+        return LodLevel::Full;
+      if (zoom >= simple_from_zoom)
+        return LodLevel::Simple;
+      return LodLevel::Clusters;
     }
   };
 
   // Cache-friendly 32-byte flat BVH node.
   struct alignas(32) BvhNode
   {
-    f32 min_x;
-    f32 min_y;
-    f32 max_x;
-    f32 max_y;
-    u32 first_or_left;
-    u32 count;       // 0 for internal node, >0 for leaf
-    u32 avg_rgba;    // aggregated color for LOD 2 cluster rendering
-    u32 total_items; // total live items in this subtree
+    f32 min_x{0.0f};
+    f32 min_y{0.0f};
+    f32 max_x{0.0f};
+    f32 max_y{0.0f};
+    // Of a leaf, the first of its items in the list. Otherwise the left child, and the right one is next to it.
+    u32 first_or_left{0};
+    // How many items a leaf has. 0 if it is not a leaf.
+    u32 count{0};
+    u32 avg_rgba{0};
+    // How many are visible in it and in everything below.
+    u32 total_items{0};
   };
   static_assert(sizeof(BvhNode) == 32);
 
-  // Read-only strided view of rectangles stored inside an array of records (for example Card2D),
-  // so a FlatBvh can index render records directly instead of separate x/y/w/h columns.
-  // Each record holds four consecutive f32 (x, y, w, h) at `rect_offset`, a u32 color at
-  // `rgba_offset` and a u32 flags word at `flags_offset`.
-  struct RectItems2D
+  // Rectangles, colors and flags inside of records, such as cards, so that a tree needs no copies of them.
+  class AU_LIFETIME(a) RectItems2D
   {
-    const u8 *base = nullptr;
-    usize stride = 0;
-    u32 count = 0;
-    u32 rect_offset = 0;
-    u32 rgba_offset = 0;
-    u32 flags_offset = 0;
+public:
+    RectItems2D() = default;
 
-    [[nodiscard]] auto rect(u32 i) const noexcept -> Aabb2D
+    // `x` is the first of four numbers in a record: x, y, width and height.
+    template<typename Record>
+      requires(std::is_standard_layout_v<Record> && std::is_trivially_copyable_v<Record>)
+    RectItems2D(Span<const Record> AU_IN(a) records, f32 Record::*x, u32 Record::*rgba, u32 Record::*flags)
     {
-      f32 v[4];
-      // SAFETY: callers pass i < count; the view covers count * stride bytes of records.
-      AU_UNSAFE std::memcpy(v, base + static_cast<usize>(i) * stride + rect_offset, sizeof(v));
-      return Aabb2D{v[0], v[1], v[0] + v[2], v[1] + v[3]};
+      AU_TRUSTED("the records are there as long as this, and all three are members of them")
+      {
+        if (records.empty())
+          return;
+        const Record &first = records[0];
+        m_base = reinterpret_cast<const u8 *>(&first);
+        m_stride = sizeof(Record);
+        m_count = static_cast<u32>(records.size());
+        m_rect_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*x)) - m_base);
+        m_rgba_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*rgba)) - m_base);
+        m_flags_offset = static_cast<usize>(reinterpret_cast<const u8 *>(&(first.*flags)) - m_base);
+        if (m_rect_offset + 4 * sizeof(f32) > m_stride)
+          panic("a record needs three more numbers after x");
+      }
     }
 
-    [[nodiscard]] auto rgba(u32 i) const noexcept -> u32
+    [[nodiscard]] auto count() const -> u32
     {
-      return read_u32(i, rgba_offset);
+      return m_count;
     }
 
-    [[nodiscard]] auto flags(u32 i) const noexcept -> u32
+    [[nodiscard]] auto rect(u32 index) const -> Aabb2D
     {
-      return read_u32(i, flags_offset);
+      const auto v = read<Rect>(index, m_rect_offset);
+      return {v.x, v.y, v.x + v.w, v.y + v.h};
+    }
+
+    [[nodiscard]] auto rgba(u32 index) const -> u32
+    {
+      return read<u32>(index, m_rgba_offset);
+    }
+
+    [[nodiscard]] auto flags(u32 index) const -> u32
+    {
+      return read<u32>(index, m_flags_offset);
     }
 
 private:
-    [[nodiscard]] auto read_u32(u32 i, u32 offset) const noexcept -> u32
+    struct Rect
     {
-      u32 v = 0;
-      // SAFETY: see rect().
-      AU_UNSAFE std::memcpy(&v, base + static_cast<usize>(i) * stride + offset, sizeof(v));
-      return v;
+      f32 x{0.0f};
+      f32 y{0.0f};
+      f32 w{0.0f};
+      f32 h{0.0f};
+    };
+
+    template<typename T> [[nodiscard]] auto read(u32 index, usize offset) const -> T
+    {
+      if (index >= m_count)
+        panic("there is no such rectangle");
+      T value{};
+      // SAFETY: the record is there, and the constructor checked that the value is inside of it.
+      AU_UNSAFE std::memcpy(&value, m_base + index * m_stride + offset, sizeof(T));
+      return value;
     }
+
+    const u8 *AU_IN(a) m_base{nullptr};
+    usize m_stride{0};
+    u32 m_count{0};
+    usize m_rect_offset{0};
+    usize m_rgba_offset{0};
+    usize m_flags_offset{0};
   };
 
-  // Flat Morton-ordered LBVH2 with 16-item leaves:
-  //   - O(N) build via 4-pass 8-bit LSD radix sort on 32-bit Z-order Morton codes
-  //   - O(log N + K) frustum queries and O(log N) mouse point hit-testing
-  //   - O(log N) incremental bottom-up AABB refitting on item move/delete
-  //   - Built-in bounded LOD 2 cluster emission
+  // A tree of rectangles, which finds those in an area or under a point without looking at all of them.
+  //
+  // It is built from scratch in linear time, and moving or hiding one rectangle only changes the boxes above it. The
+  // rectangles stay where they are: every function gets them again, because they can move in memory in between.
   class FlatBvh
   {
 public:
-    static constexpr u32 LEAF_CAPACITY = 16u;
+    static constexpr u32 LEAF_CAPACITY = 16;
 
-    au::Vec<BvhNode> nodes;
-    au::Vec<u32> indices;      // leaf primitive indices in Morton order
-    au::Vec<u32> node_parent;  // parent index per BVH node (INVALID_INDEX for root)
-    au::Vec<u32> item_to_leaf; // maps item_idx -> leaf BVH node index for O(log N) refit
+    // Plain lists, so that a tree can be saved and loaded.
+    Vec<BvhNode> nodes;
+    // What is in the leaves.
+    Vec<u32> indices;
+    // INVALID_INDEX for the root.
+    Vec<u32> node_parent;
+    // INVALID_INDEX for what is not in the tree.
+    Vec<u32> item_to_leaf;
 
     auto clear() -> void;
 
-    auto build_rects(au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w, au::Span<const f32> h,
-                     au::Span<const u32> rgba) -> void;
+    // Leaves out what has one of the bits of `hidden_mask` in its flags.
+    auto build(const RectItems2D &items, u32 hidden_mask) -> void;
+    // After a rectangle was moved, hidden or shown again. False if it is not in the tree.
+    auto refit(u32 item, const RectItems2D &items, u32 hidden_mask) -> bool;
 
-    auto build_rects_filtered(au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
-                              au::Span<const f32> h, au::Span<const u32> rgba, au::Span<const u32> flags,
-                              u32 deleted_mask) -> void;
-
-    auto build_aabbs(au::Span<const Aabb2D> boxes, au::Span<const u32> rgba) -> void;
-
-    auto refit_rect_item(u32 item_idx, au::Span<const f32> x, au::Span<const f32> y, au::Span<const f32> w,
-                         au::Span<const f32> h, au::Span<const u32> flags, u32 deleted_mask) -> bool;
-
-    // Same as build_rects_filtered / refit_rect_item / hit_test_rect, reading from a strided view.
-    auto build_items(const RectItems2D &items, u32 deleted_mask) -> void;
-    auto refit_item(u32 item_idx, const RectItems2D &items, u32 deleted_mask) -> bool;
-    [[nodiscard]] auto hit_test_items(f32 wx, f32 wy, const RectItems2D &items, u32 deleted_mask) const -> u32;
-
-    [[nodiscard]] auto empty() const noexcept -> bool
+    [[nodiscard]] auto empty() const -> bool
     {
       return nodes.empty();
     }
 
-    [[nodiscard]] auto bvh_node_count() const noexcept -> u32
+    // Replaces what is in `out`. Goes by the boxes of the leaves, so there can be some that are just outside.
+    auto query_into(const Aabb2D &area, u32 max_count, Vec<u32> &out) const -> void;
+
+    // Replaces what is in `out` with parts of the tree that are not bigger than `max_pixels` on the screen, or are
+    // leaves. `item_area` is what one item takes, and decides how dense a cluster looks.
+    auto clusters_into(const Aabb2D &area, f32 zoom, f32 max_pixels, u32 max_count, Vec<Cluster2D> &out,
+                       f32 item_area = 16000.0f) const -> void;
+
+    // The one with the highest index under the point, or INVALID_INDEX.
+    [[nodiscard]] auto hit_test(f32 x, f32 y, const RectItems2D &items, u32 hidden_mask) const -> u32;
+
+    [[nodiscard]] auto memory_size() const -> usize
     {
-      return static_cast<u32>(nodes.size());
-    }
-
-    auto query_frustum(const Aabb2D &frustum, u32 max_items, au::Vec<u32> &out_items) const -> void;
-
-    auto query_lod2_clusters(const Aabb2D &frustum, f32 zoom, f32 cluster_px_threshold, u32 max_clusters,
-                             au::Vec<Cluster2D> &out_clusters, f32 ref_item_area = 16000.0f) const -> void;
-
-    [[nodiscard]] auto hit_test_rect(f32 wx, f32 wy, au::Span<const f32> x, au::Span<const f32> y,
-                                     au::Span<const f32> w, au::Span<const f32> h) const -> u32;
-
-    [[nodiscard]] auto hit_test_rect(f32 wx, f32 wy, au::Span<const f32> x, au::Span<const f32> y,
-                                     au::Span<const f32> w, au::Span<const f32> h, au::Span<const u32> flags,
-                                     u32 deleted_mask) const -> u32;
-
-    [[nodiscard]] auto memory_bytes() const noexcept -> usize
-    {
-      return nodes.capacity() * sizeof(BvhNode) + indices.capacity() * sizeof(u32) +
-             node_parent.capacity() * sizeof(u32) + item_to_leaf.capacity() * sizeof(u32);
+      return nodes.capacity() * sizeof(BvhNode) +
+             (indices.capacity() + node_parent.capacity() + item_to_leaf.capacity()) * sizeof(u32);
     }
 
 private:
-    struct MortonEntry
-    {
-      u32 code;
-      u32 index;
-    };
-
-    static auto radix_sort_morton(au::Vec<MortonEntry> &items, au::Vec<MortonEntry> &scratch) -> void;
-
-    template<typename GetAabbFn, typename GetColorFn>
-    auto build_from_sorted(u32 count, GetAabbFn &&get_aabb, GetColorFn &&get_color) -> void;
-
-    template<typename GetAabbFn, typename GetColorFn, typename IsLiveFn>
-    auto build_filtered(u32 total, GetAabbFn &&get_aabb, GetColorFn &&get_color, IsLiveFn &&is_live) -> void;
-
-    template<typename GetAabbFn, typename IsLiveFn>
-    auto refit_leaf_of(u32 item_idx, GetAabbFn &&get_aabb, IsLiveFn &&is_live) -> bool;
-
-    template<typename GetAabbFn, typename IsLiveFn>
-    [[nodiscard]] auto hit_test_impl(f32 wx, f32 wy, GetAabbFn &&get_aabb, IsLiveFn &&is_live) const -> u32;
+    auto build_nodes(const RectItems2D &items) -> void;
+    auto fill_leaf(u32 node, const RectItems2D &items) -> void;
+    auto merge_children(u32 node) -> void;
   };
 } // namespace iavis

@@ -63,8 +63,6 @@ target_link_libraries(my_app PRIVATE IAVis::IAVis iamath SDL3::SDL3)
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
-#include <utility>
-
 import auxid;
 import iamath;
 import iavis;
@@ -72,56 +70,51 @@ import iavis;
 using namespace au;
 using namespace iamath;
 
+auto create_surface(void *instance, void *window) -> void *
+{
+  VkSurfaceKHR surface{};
+  SDL_Vulkan_CreateSurface(static_cast<SDL_Window *>(window), static_cast<VkInstance>(instance), nullptr, &surface);
+  return surface;
+}
+
 auto run(SDL_Window *window) -> Result<void>
 {
-  const iavis::ContextCreateInfo info{
-      .debug_mode = false,
-      .surface_width = 800,
-      .surface_height = 600,
-      .surface_creation_callback = [](void *instance, void *user_data) -> void * {
-        VkSurfaceKHR surface{};
-        SDL_Vulkan_CreateSurface(static_cast<SDL_Window *>(user_data), static_cast<VkInstance>(instance), nullptr,
-                                 &surface);
-        return surface;
-      },
-      .surface_creation_callback_user_data = window,
-  };
+  auto context = AU_TRY(iavis::Context::create({
+      .app_name = "My app",
+      .width = 800,
+      .height = 600,
+      .surface = {.create = create_surface, .user_data = window},
+  }));
+  context.set_background_color({0.1f, 0.2f, 0.3f});
+  context.set_projection(
+      perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f, DepthRange::ZeroToOne).value_or(mat4{}));
+  context.set_view(look_at(vec3(0, 0, 3), vec3(0, 0, 0), vec3(0, 1, 0)).value_or(mat4{}));
 
-  AU_TRY_VAR(context, iavis::create_context(info));
-  AU_TRY_VAR(scene, iavis::create_scene(context));
+  auto scene = AU_TRY(context.create_scene());
+  const auto cube = AU_TRY(scene.create_entity(scene.cube_geometry()));
 
-  iavis::set_background_color(context, {0.1f, 0.2f, 0.3f});
-  iavis::set_projection_matrix(context, perspective(Angle::from_degrees(45.0f), 800.0f / 600.0f, 0.1f, 100.0f,
-                                                      DepthRange::ZeroToOne).value_or(mat4{}));
-  iavis::set_view_matrix(context, look_at(vec3(0, 0, 3), vec3(0, 0, 0), vec3(0, 1, 0)).value_or(mat4{}));
-  iavis::set_light_count(context, 0);
-
-  const auto cube = iavis::get_cube_geometry(scene);
-  AU_TRY_VAR(entity, iavis::add_entity(scene, cube, iavis::get_default_material(scene)));
-
-  for (bool running = true; running;)
+  for (bool is_open = true; is_open;)
   {
     SDL_Event event;
     while (SDL_PollEvent(&event))
-      if (event.type == SDL_EVENT_QUIT)
-        running = false;
+      is_open = is_open && event.type != SDL_EVENT_QUIT;
 
     const f32 seconds = static_cast<f32>(SDL_GetTicks()) / 1000.0f;
     const auto turn = rotation_around(vec3(0.5f, 1.0f, 0.0f), Angle::from_radians(seconds));
-    iavis::set_entity_transform(scene, entity, to_mat4(turn.value_or(quat{})));
-    iavis::render_scene(scene);
+    AU_TRY_DISCARD(scene.set_entity_transform(cube, to_mat4(turn.value_or(quat{}))));
+    AU_TRY_DISCARD(scene.draw());
   }
   return {};
 }
 
-auto main(int, char **) -> int
+auto main() -> int
 {
-  auxid::MainThreadGuard guard;
+  const auxid::MainThreadGuard guard;
 
   SDL_Init(SDL_INIT_VIDEO);
   SDL_Window *window = SDL_CreateWindow("IAVis", 800, 600, SDL_WINDOW_VULKAN);
 
-  auto result = run(window);
+  const auto result = run(window);
   if (result.is_err())
     auxid::get_thread_logger().error("{}", result.unwrap_err().describe());
 
@@ -131,7 +124,7 @@ auto main(int, char **) -> int
 }
 ```
 
-SDL3 isn't required. The callback only has to return a `VkSurfaceKHR`, so GLFW and others work too. Without a callback, IAVis renders off-screen and `copy_backbuffer_to_cpu` reads the image back. In the browser (WebGPU), return a `WGPUSurface` from the callback and call `iavis::create_context_async(info, callback)` instead of `create_context`, because device creation is asynchronous.
+SDL3 isn't required. `create` only has to return a `VkSurfaceKHR`, so GLFW and others work too. Without a surface, IAVis draws off-screen, and `Context::read_screen_into()` gives the picture. In the browser, return a `WGPUSurface` and call `Context::create_async(options, on_done)`, because WebGPU makes its device later.
 
 ### 2D canvas, with Vulkan or WebGPU
 
@@ -149,39 +142,53 @@ target_link_libraries(my_2d_app PRIVATE IAVis::Canvas2D)
 ```
 
 ```cpp
+#include <auxid/macros.hpp>
+
 import auxid;
-import iamath;
 import iavis.canvas2d;
 
-// 1. Initialize asynchronously (WebGPU) or synchronously (Vulkan)
-iavis::Canvas2D canvas;
-canvas.init_async({
-    .app_name = "My2DCanvas",
-    .framebuffer_width = 1280,
-    .framebuffer_height = 720,
-    .surface_callback = my_surface_cb,
-    .surface_user_data = my_user_data,
-});
+using namespace au;
 
-// 2. Render retained cards, markers, cubic Beziers, generic SDF primitives,
-//    instanced SDF text glyphs, and immediate overlays each frame:
-iavis::Canvas2DSceneData scene{
-    .cards = my_cards,
-    .markers = my_markers,
-    .beziers = my_beziers,
-    .primitives = my_primitives,
-    .generation = scene_gen,
-};
+// Two cards with a connector between them, off-screen.
+auto run() -> Result<void>
+{
+  auto canvas = AU_TRY(iavis::Canvas2D::create({.app_name = "My canvas", .width = 640, .height = 360}));
 
-iavis::Canvas2DFrameParams frame{};
-frame.camera = camera;
-frame.lod = camera.compute_lod();
-frame.glyphs = visible_glyphs;
-frame.clusters = visible_clusters;
-frame.overlay_primitives = overlay_shapes;
+  iavis::Scene2D scene;
+  const u32 blue = iavis::pack_rgba8(64, 132, 255);
+  const u32 from = scene.add_marker({.world_x = 180, .world_y = 80, .rgba = blue});
+  const u32 to = scene.add_marker({.world_x = 320, .world_y = 200, .rgba = blue});
+  scene.add_card({.x = 40, .y = 40, .w = 140, .h = 80, .header_rgba = blue, .marker_start = from, .marker_count = 1});
+  scene.add_card({.x = 320, .y = 160, .w = 140, .h = 80, .header_rgba = blue, .marker_start = to, .marker_count = 1});
+  scene.add_connector(from, to, blue);
+  scene.finalize();
 
-canvas.render_frame(scene, dirty_patches, frame);
+  Vec<iavis::GlyphQuad> glyphs;
+  iavis::append_text("Hello", 52, 54, {.font_size = 13}, glyphs);
+
+  iavis::Canvas2DFrameParams params{};
+  params.camera.set_viewport(640, 360, 1.0f);
+  params.lod = params.camera.lod_level();
+  params.glyphs = glyphs;
+
+  // The scene stays on the GPU. `scene.dirty` says what to send again, and is empty afterwards.
+  scene.move_card(1, 320, 200);
+  AU_TRY_DISCARD(canvas.draw({.cards = scene.cards, .markers = scene.markers, .beziers = scene.beziers},
+                             scene.dirty, params));
+
+  Vec<u8> pixels;
+  pixels.resize(640 * 360 * 4);
+  return canvas.read_screen_into(pixels);
+}
+
+auto main() -> int
+{
+  const auxid::MainThreadGuard guard;
+  return run().is_ok() ? 0 : 1;
+}
 ```
+
+With `.surface` it draws on a window or a `<canvas>`, as in 3D, and in the browser `Canvas2D::create_async()` makes it. [webgpu-canvas2d](examples/webgpu-canvas2d/cpp/main.cpp) shows a whole page with zooming, dragging and clusters.
 
 If you already fetch `libauxid` or `IAGHI` in a parent project, IAVis automatically detects and reuses those targets.
 
@@ -193,26 +200,37 @@ IAVis and everything linked into it use Auxid's compile flags: no exceptions and
 
 IAVis is split into three CMake targets so you only pull the dependencies your platform and application need:
 
-| CMake Target (Alias) | C++20 Modules | Dependencies | Platforms | What it provides |
+| CMake target | Modules | Needs | Platforms | What it provides |
 | --- | --- | --- | --- | --- |
-| `IAVisCore` (`IAVis::Core`) | `iavis.spatial`, `iavis.text` | `libauxid` | Linux, Windows, macOS, WASM | Precision `f64` `Camera2D`, `Aabb2D`, cubic Bézier geometry, Morton-ordered `FlatBvh` (`O(N)` radix build, `O(log N)` refit & frustum/hit-test queries, LOD 2 cluster emission), embedded `R8` SDF font atlas, `measure_text`, `emit_text` |
-| `IAVisCanvas2D` (`IAVis::Canvas2D`) | `iavis.canvas2d` | `IAVisCore`, `IAGHI` | Linux/Windows (Vulkan GLSL 450), WebAssembly (WebGPU WGSL) | GPU-driven million-element 2D canvas with compute frustum culling, 16 KB incremental buffer patching, `D32Sfloat` Z-ordering, generic SDF `Primitive2D` shapes, optimized `Card2D` / `Marker2D` / `Bezier2D` / `Cluster2D` / `GlyphQuad` / `OverlayWire2D` pipelines, `CardShape2D` card outlines, and a multi-scale dot grid |
-| `IAVis` (`IAVis::IAVis`) | `iavis`, `iavis.definitions` | `IAVisCore`, `IAVisCanvas2D`, `IAGHI`, `iamath` | Linux, Windows (Vulkan 1.3), WebAssembly (WebGPU WGSL) | Real-time 3D scene renderer with meshes, textures, Blinn-Phong lighting, shadow mapping, instancing, and off-screen readback |
+| `IAVis::Core` | `iavis.spatial`, `iavis.text`, `iavis.scene2d` | `libauxid` | Linux, Windows, macOS, WASM | Camera, boxes and curves, a tree for finding rectangles, text layout, and a 2D scene that can be edited. No GPU |
+| `IAVis::Canvas2D` | `iavis.canvas2d` | `IAVis::Core`, `IAGHI` | Linux, Windows (Vulkan), WASM (WebGPU) | Draws 2D scenes with up to a million elements |
+| `IAVis::IAVis` | `iavis` | `IAGHI`, `iamath` | Linux, Windows (Vulkan), WASM (WebGPU) | Draws 3D scenes |
 
-### 3D Renderer (`import iavis;`)
-- **Backends and async setup.** Runs on Vulkan 1.3 (GLSL 450) and WebGPU on Emscripten (WGSL). Use `iavis::create_context_async(info, callback)` in the browser, where WebGPU device creation is asynchronous.
-- **WebGPU limits.** Core WebGPU has no bindless texture arrays or combined image samplers. Each diffuse texture uses its own bind group (draws batch by geometry, then texture), and the shadow map is read as a depth texture with `textureLoad` (requiring IAGHI with `BindingLayoutEntry::depth_texture`).
-- **Geometry.** Built-in quad, cube, sphere and cylinder, or your own vertices and indices.
-- **Materials and textures.** A diffuse texture with a tint. Textures load from files or raw pixels, with mipmaps.
-- **Lights.** Up to four lights with Blinn-Phong shading, and optional shadow mapping for the first one.
-- **Instancing.** Entities are drawn instanced, up to 100,000 per frame unless you raise `max_instances`.
+### The shape of the API
 
-### 2D Spatial, Text & Canvas (`import iavis.spatial;`, `import iavis.text;`, `import iavis.canvas2d;`)
-- **Spatial indexing & camera.** Precision `f64` `Camera2D` with cursor-anchored zoom, `Aabb2D`, cubic Bézier bounds/distance helpers, and a Morton-ordered `FlatBvh` (`O(N)` radix build, `O(log N)` incremental refit, tombstone filtering, frustum queries, and bounded LOD 2 cluster aggregation).
-- **SDF text.** Embedded 512×192 `R8` SDF ASCII font atlas (plus `tools/gen_sdf_atlas.cpp`), `measure_text`, and `emit_text` with `Left` / `Right` / `Center` alignment and hardware Z-order `owner_id`.
-- **GPU-driven 2D canvas.** Dual WGSL (WebGPU) and GLSL 450 (Vulkan) pipelines supporting 1M+ elements via GPU compute frustum culling, `drawIndirect`, 16 KB partial buffer patching, `D32Sfloat` Z-ordering (including depth-ordered Bézier wires, drawn as a double rail with `BEZIER_FLAG_RAIL`), generic layered SDF `Primitive2D` shapes (`RoundedRect`, `Circle`, `Ring`, `ChevronRight`, `ChevronLeft`, `Line`), optimized `Card2D` (nine `CardShape2D` outlines: Panel, Soft, Chamfer, Tag, Subroutine, RoundLeft, RoundRight, Folder, Note) / `Marker2D` / `Bezier2D` / `Cluster2D` / `GlyphQuad` / `OverlayWire2D` passes, and a multi-scale dot grid.
+- **Objects** are made by `create()`, which returns a `Result`. They can be moved but not copied, and free what they own when they go.
+- **What a scene makes** is known by an id, such as `Entity` or `Texture`. An id from before a `destroy_...()` is an error or does nothing, and never means something newer.
+- **Options** are structs with names and defaults: `create_material({.texture = rock})`.
+- A 3D `Scene` keeps what it needs of its `Context`, so the order in which they go doesn't matter.
 
-The API is declared in [iavis.cppm](src/modules/iavis.cppm), [iavis-definitions.cppm](src/modules/iavis-definitions.cppm), [iavis-spatial.cppm](src/modules/iavis-spatial.cppm), [iavis-text.cppm](src/modules/iavis-text.cppm), and [iavis-canvas2d.cppm](src/modules/iavis-canvas2d.cppm). `vis` is an alias for the `iavis` namespace. The API reference is at [docs.iasoft.dev/iavis](https://docs.iasoft.dev/iavis).
+### 3D (`import iavis;`)
+
+- **Geometry.** Quad, cube, sphere and cylinder are built in, or bring your own vertices and indices.
+- **Materials and textures.** A texture with a tint. Textures come from files or raw texels, with mipmaps.
+- **Lights.** Up to four, with Blinn-Phong shading. The first one can cast shadows.
+- **Many entities.** What has the same geometry is drawn together, up to 100,000 entities per picture unless you raise `max_entity_count`.
+- **On WebGPU**, each texture has a bind group of its own, because it has no bindless textures.
+
+### 2D (`import iavis.canvas2d;`)
+
+- **Canvas.** Cards in nine shapes, markers, connectors, general shapes, text and a grid of dots. The GPU decides what is visible. Only what changed is sent, unless it is more than 16 KiB.
+- **Three levels of detail.** Everything, flat rectangles, or clusters of the tree. `Camera2D::lod_level()` chooses by the zoom.
+- **Scene2D.** Moves cards with their markers and connectors, hides and restores them, keeps a selection, and finds what is under the pointer. It notes what changed for the canvas.
+- **FlatBvh.** Built in linear time, and corrected in logarithmic time after a move. Its items can stay in structs of your own.
+- **Text.** An embedded font as distances to the edges (ASCII only), `append_text()`, `measure_text()`, and `TextRunCache`, so that moved text isn't laid out again. [gen_sdf_atlas.cpp](tools/gen_sdf_atlas.cpp) makes the font.
+- Indices of cards, markers and connectors are plain numbers that are never used again, not ids, because the shaders read them.
+
+The API is declared in [iavis.cppm](src/modules/iavis.cppm), [iavis-canvas2d.cppm](src/modules/iavis-canvas2d.cppm), [iavis-scene2d.cppm](src/modules/iavis-scene2d.cppm), [iavis-spatial.cppm](src/modules/iavis-spatial.cppm) and [iavis-text.cppm](src/modules/iavis-text.cppm). The API reference is at [docs.iasoft.dev/iavis](https://docs.iasoft.dev/iavis).
 
 ## Examples
 
@@ -229,7 +247,7 @@ The WebGPU samples build with the `IAVis-wasm32-emscripten` preset:
 
 | Example | Shows |
 | --- | --- |
-| [webgpu-canvas2d](examples/webgpu-canvas2d/cpp/main.cpp) | 3,000 cards with ports and connectors on `Canvas2D` and `Scene2D`. SDF labels (cached with `TextRunCache`) at LOD 0, GPU culling at LOD 1, BVH clusters at LOD 2. Hit-testing, Shift+click multi-select, dragging through dirty patches, double-click to add a card, Delete to hide the selection. The page uses [@iavis/canvas](web/iavis-canvas/README.md) |
+| [webgpu-canvas2d](examples/webgpu-canvas2d/cpp/main.cpp) | 3,000 cards with ports and connectors on `Canvas2D` and `Scene2D`. Labels up close, flat cards further out, and clusters from far away. Shift+click to select several, dragging, double-click to add a card, Delete to hide the selection. The page uses [@iavis/canvas](web/iavis-canvas/README.md) |
 | [webgpu-cube](examples/webgpu-cube/cpp/main.cpp) | Rotating checker cube over a floor, one light with shadow mapping (`S` toggles shadows) |
 
 A threaded WASM build (the default) needs a cross-origin isolated page, so serve the output with [serve.py](examples/serve.py), which adds the COOP/COEP headers:
@@ -246,10 +264,10 @@ Then open `http://localhost:8000/iavis-webgpu-canvas2d.html` or `http://localhos
 
 | Option | Default (Desktop) | Default (Emscripten) | Description |
 | --- | --- | --- | --- |
-| `IAVis_BUILD_CORE` | `ON` | `ON` | Build `IAVisCore` (`iavis.spatial`, `iavis.text`) |
+| `IAVis_BUILD_CORE` | `ON` | `ON` | Build `IAVisCore` |
 | `IAVis_BUILD_CANVAS2D` | `ON` | `ON` | Build `IAVisCanvas2D` (`iavis.canvas2d`) |
-| `IAVis_BUILD_3D` | `ON` | `ON` (standalone), `OFF` (subproject) | Build 3D `IAVis` target (Vulkan / WebGPU) |
-| `IAVis_BUILD_TESTS` | `ON` (top-level) | `OFF` | Build `IAVisTestSuite` (`iavis.spatial` & `iavis.text` tests) |
+| `IAVis_BUILD_3D` | `ON` | `ON` (standalone), `OFF` (subproject) | Build `IAVis` (`iavis`) |
+| `IAVis_BUILD_TESTS` | `ON` (top-level) | `OFF` | Build the tests. Those that draw need a Vulkan driver, and are skipped without one |
 | `IAVis_BUILD_EXAMPLES` | `ON` (top-level) | `ON` (top-level) | Build the examples: 3D SDL3 ones on desktop, WebGPU ones on Emscripten |
 
 ### Desktop (Linux / Windows)
@@ -279,9 +297,9 @@ cmake --build --preset IAVis-wasm32-emscripten --config Release
 
 The 3D examples use SDL3, which needs the [usual X11 and Wayland packages](https://wiki.libsdl.org/SDL3/README-linux#build-dependencies) on Linux. Wayland surfaces aren't supported yet, so on a Wayland desktop run them through XWayland with `SDL_VIDEODRIVER=x11`.
 
-[CI](.github/workflows/ci.yaml) runs on every push and pull request to `main`. It builds all targets, tests, and examples with Clang 21 and 23 on Linux x64, the newest Clang on Windows x64, and Emscripten WebAssembly. On Linux it also draws small scenes with a Vulkan driver that runs on the CPU, and checks the pictures. [CMakePresets.json](CMakePresets.json) has presets for additional targets including macOS ARM64 and Emscripten WebAssembly.
+[CI](.github/workflows/ci.yaml) runs on every push and pull request to `main`. It builds all targets, tests, and examples with Clang 21 and 23 on Linux x64, the newest Clang on Windows x64, and Emscripten WebAssembly. On Linux it also draws small 3D and 2D scenes with a Vulkan driver that runs on the CPU, checks the pictures, and fails if the Vulkan validation layer finds a mistake. [CMakePresets.json](CMakePresets.json) has presets for additional targets including macOS ARM64 and Emscripten WebAssembly.
 
-After changing code, commit it and run `python3 tools/authorship_map.py` to update the [AI-Human Map](AI-Human-Map.md). CI checks that it is up to date.
+IAVis passes `auxid validate` with the Strict profile, and CI checks that too. After changing code, commit it and run `python3 tools/authorship_map.py` to update the [AI-Human Map](AI-Human-Map.md). CI checks that it is up to date.
 
 ## Dependencies
 

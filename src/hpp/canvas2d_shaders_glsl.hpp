@@ -14,7 +14,7 @@
 namespace iavis::canvas2d_glsl
 {
 
-inline constexpr const char *COMMON_TYPES_GLSL = R"glsl(
+inline constexpr au::StringView COMMON_TYPES_GLSL = R"glsl(
 #version 450
 
 layout(set = 0, binding = 0) uniform CameraUniforms {
@@ -147,7 +147,7 @@ float sd_segment(vec2 p, vec2 a, vec2 b) {
 }
 )glsl";
 
-inline constexpr const char *CULL_BINDINGS_GLSL = R"glsl(
+inline constexpr au::StringView CULL_BINDINGS_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer CardBuf { Card2D cards[]; };
 layout(std430, set = 0, binding = 2) readonly buffer BezierBuf { Bezier2D beziers[]; };
 layout(std430, set = 0, binding = 3) readonly buffer PrimBuf { Primitive2D prims[]; };
@@ -158,7 +158,7 @@ layout(std430, set = 0, binding = 7) buffer VisPrimBuf { uint vis_prims[]; };
 layout(std430, set = 0, binding = 8) buffer IndirectBuf { uint indirect[16]; };
 )glsl";
 
-inline constexpr const char *CS_RESET_INDIRECT_GLSL = R"glsl(
+inline constexpr au::StringView CS_RESET_INDIRECT_GLSL = R"glsl(
 layout(local_size_x = 1) in;
 void main() {
   indirect[0] = 6u; indirect[1] = 0u; indirect[2] = 0u; indirect[3] = 0u;
@@ -169,7 +169,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *CS_CULL_CARDS_GLSL = R"glsl(
+inline constexpr au::StringView CS_CULL_CARDS_GLSL = R"glsl(
 layout(local_size_x = 256) in;
 void main() {
   if (cam.lod_level >= 2u) return;
@@ -193,7 +193,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *CS_CULL_BEZIERS_GLSL = R"glsl(
+inline constexpr au::StringView CS_CULL_BEZIERS_GLSL = R"glsl(
 layout(local_size_x = 256) in;
 void main() {
   if (cam.lod_level >= 2u) return;
@@ -217,7 +217,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *CS_CULL_PRIMS_GLSL = R"glsl(
+inline constexpr au::StringView CS_CULL_PRIMS_GLSL = R"glsl(
 layout(local_size_x = 256) in;
 void main() {
   if (cam.lod_level >= 2u) return;
@@ -240,7 +240,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *CS_CLAMP_INDIRECT_GLSL = R"glsl(
+inline constexpr au::StringView CS_CLAMP_INDIRECT_GLSL = R"glsl(
 layout(local_size_x = 1) in;
 void main() {
   if (indirect[1] > cam.max_vis_cards) indirect[1] = cam.max_vis_cards;
@@ -250,7 +250,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_GRID_GLSL = R"glsl(
+inline constexpr au::StringView VS_GRID_GLSL = R"glsl(
 layout(location = 0) out vec2 out_screen_px;
 void main() {
   vec2 pts[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -260,7 +260,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_GRID_GLSL = R"glsl(
+inline constexpr au::StringView FS_GRID_GLSL = R"glsl(
 layout(location = 0) in vec2 in_screen_px;
 layout(location = 0) out vec4 out_color;
 float grid_line_layer(vec2 wp, float spacing, float zoom) {
@@ -296,7 +296,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_CLUSTER_GLSL = R"glsl(
+inline constexpr au::StringView VS_CLUSTER_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer ClusterBuf { Cluster2D clusters[]; };
 layout(location = 0) out vec2 out_uv;
 layout(location = 1) out vec2 out_size_px;
@@ -319,7 +319,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_CLUSTER_GLSL = R"glsl(
+inline constexpr au::StringView FS_CLUSTER_GLSL = R"glsl(
 layout(location = 0) in vec2 in_uv;
 layout(location = 1) in vec2 in_size_px;
 layout(location = 2) in vec4 in_col;
@@ -339,7 +339,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_BEZIER_GLSL = R"glsl(
+inline constexpr au::StringView VS_BEZIER_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer BezierBuf { Bezier2D beziers[]; };
 layout(std430, set = 0, binding = 2) readonly buffer VisBezierBuf { uint vis_beziers[]; };
 layout(location = 0) out float out_side;
@@ -404,7 +404,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_BEZIER_GLSL = R"glsl(
+inline constexpr au::StringView FS_BEZIER_GLSL = R"glsl(
 layout(location = 0) in float in_side;
 layout(location = 1) in vec4 in_col;
 layout(location = 2) in float in_half_w;
@@ -427,7 +427,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_CARD_GLSL = R"glsl(
+inline constexpr au::StringView VS_CARD_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer CardBuf { Card2D cards[]; };
 layout(std430, set = 0, binding = 2) readonly buffer VisCardBuf { uint vis_cards[]; };
 layout(location = 0) out vec2 out_local;
@@ -454,7 +454,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_CARD_GLSL = R"glsl(
+inline constexpr au::StringView FS_CARD_GLSL = R"glsl(
 layout(location = 0) in vec2 in_local;
 layout(location = 1) in vec2 in_size;
 layout(location = 2) in vec4 in_hdr;
@@ -576,7 +576,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_PRIMITIVE_GLSL = R"glsl(
+inline constexpr au::StringView VS_PRIMITIVE_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer PrimBuf { Primitive2D prims[]; };
 layout(std430, set = 0, binding = 2) readonly buffer VisPrimBuf { uint vis_prims[]; };
 layout(location = 0) out vec2 out_local;
@@ -608,7 +608,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_OVERLAY_PRIMITIVE_GLSL = R"glsl(
+inline constexpr au::StringView VS_OVERLAY_PRIMITIVE_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer PrimBuf { Primitive2D prims[]; };
 layout(location = 0) out vec2 out_local;
 layout(location = 1) out vec2 out_size;
@@ -639,7 +639,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_PRIMITIVE_GLSL = R"glsl(
+inline constexpr au::StringView FS_PRIMITIVE_GLSL = R"glsl(
 layout(location = 0) in vec2 in_local;
 layout(location = 1) in vec2 in_size;
 layout(location = 2) in vec4 in_fill;
@@ -679,7 +679,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_MARKER_GLSL = R"glsl(
+inline constexpr au::StringView VS_MARKER_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer MarkerBuf { Marker2D markers[]; };
 layout(std430, set = 0, binding = 2) readonly buffer VisMarkerBuf { uint vis_markers[]; };
 layout(location = 0) out vec2 out_lp;
@@ -699,7 +699,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_MARKER_GLSL = R"glsl(
+inline constexpr au::StringView FS_MARKER_GLSL = R"glsl(
 layout(location = 0) in vec2 in_lp;
 layout(location = 1) in vec4 in_col;
 layout(location = 2) flat in uint in_flags;
@@ -729,7 +729,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_TEXT_GLSL = R"glsl(
+inline constexpr au::StringView VS_TEXT_GLSL = R"glsl(
 layout(std430, set = 0, binding = 1) readonly buffer GlyphBuf { GlyphQuad glyphs[]; };
 layout(location = 0) out vec2 out_uv;
 layout(location = 1) out vec4 out_col;
@@ -747,7 +747,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_TEXT_GLSL = R"glsl(
+inline constexpr au::StringView FS_TEXT_GLSL = R"glsl(
 layout(set = 0, binding = 2) uniform texture2D atlas_tex;
 layout(set = 0, binding = 3) uniform sampler atlas_samp;
 layout(location = 0) in vec2 in_uv;
@@ -762,7 +762,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *VS_OVERLAY_WIRE_GLSL = R"glsl(
+inline constexpr au::StringView VS_OVERLAY_WIRE_GLSL = R"glsl(
 layout(set = 0, binding = 1) uniform OverlayWireUniforms {
   float x0, y0, x1, y1;
   uint rgba, is_snapped, is_active, pad;
@@ -805,7 +805,7 @@ void main() {
 }
 )glsl";
 
-inline constexpr const char *FS_OVERLAY_WIRE_GLSL = R"glsl(
+inline constexpr au::StringView FS_OVERLAY_WIRE_GLSL = R"glsl(
 layout(location = 0) in float in_side;
 layout(location = 1) in float in_t;
 layout(location = 2) in vec4 in_col;

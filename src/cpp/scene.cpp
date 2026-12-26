@@ -7,386 +7,573 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-/**
- * @file scene.cpp
- * @brief Scene creation, frame rendering, and GPU resource updates.
- */
+
+// Scenes: geometries, textures, materials and entities, and how they are drawn.
 
 module;
 
 #include <algorithm>
-#include <auxid/macros.hpp>
-#include <cstring>
+#include <memory>
 #include <utility>
+
+#include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 module iavis;
 
 import auxid;
+import iaghi;
+import iaghi.utils;
 import iamath;
-import iavis.internal;
+
+#include "../internal/state.hpp"
 
 namespace iavis
 {
   namespace
   {
-    [[nodiscard]] auto entity_texture(const Scene_T &scene, const EntityData &entity) -> u32
+    auto to_byte(f32 channel) -> u32
     {
-      const auto m = static_cast<u32>(entity.material);
-      return (m < scene.materials.size()) ? scene.materials[m].diffuse_index : 0u;
+      return static_cast<u32>(std::clamp(channel, 0.0f, 1.0f) * 255.0f);
     }
 
-    // Draws the first `total` sorted entities as instanced runs of the same geometry, splitting runs
-    // on texture changes too when `texture_group` is given (WebGPU binds one texture per group).
-    auto draw_batches(ghi::CommandBuffer cmd, Scene_T &scene, u32 total, ghi::Pipeline pipeline, i32 texture_group)
-        -> void
+    auto pack(const Color &color) -> u32
     {
-      u32 first = 0;
-      while (first < total)
-      {
-        const EntityData &head = scene.entities[scene.sorted_entities[first]];
-        const GeometryData *geometry = head.geometry_data;
-        const u32 texture = entity_texture(scene, head);
-        u32 count = 1;
-        while (first + count < total)
-        {
-          const EntityData &next = scene.entities[scene.sorted_entities[first + count]];
-          if (next.geometry_data != geometry || (texture_group >= 0 && entity_texture(scene, next) != texture))
-            break;
-          ++count;
-        }
+      return (to_byte(color.r) << 16) | (to_byte(color.g) << 8) | to_byte(color.b);
+    }
 
-        if (texture_group >= 0)
-        {
-          const bool bound = texture < scene.texture_tables.size() && scene.texture_tables[texture];
-          const ghi::DescriptorTable table = bound ? scene.texture_tables[texture] : scene.texture_tables[0];
-          ghi::cmd_bind_descriptor_table(cmd, static_cast<u32>(texture_group), pipeline, table, Span<const u32>{});
-        }
-        const ghi::Buffer vertex_buffers[] = {geometry->vertex_buffer};
-        const u64 vertex_offsets[] = {0};
-        ghi::cmd_bind_vertex_buffers(cmd, 0, vertex_buffers, vertex_offsets);
-        ghi::cmd_bind_index_buffer(cmd, geometry->index_buffer, 0, true);
-        ghi::cmd_draw_indexed(cmd, geometry->index_count, count, 0, 0, first);
-        first += count;
-      }
+    auto to_vec4(const iamath::vec3 &v) -> iamath::vec4
+    {
+      return {v.x, v.y, v.z, 0.0f};
     }
   } // namespace
 
-  auto create_scene(Context &context) -> Result<Scene>
+  Scene::Scene(State state) : m_state(make_box<State>(std::move(state)))
   {
-    au::memory::HeapAllocator alloc;
-    void *mem = alloc.try_alloc(sizeof(Scene_T), alignof(Scene_T));
-    if (!mem)
-      return fail("failed to allocate scene");
-
-    const auto scene = new (mem) Scene_T();
-    scene->context = context.get();
-
-    SceneDeleter deleter{.alloc = alloc};
-    auto result = Box<Scene_T, SceneDeleter>(scene, deleter);
-
-    const ghi::BufferDesc material_buffer_desc{
-        .size_bytes = sizeof(MaterialData) * context->max_materials,
-        .usage = ghi::EBufferUsage::StaticStorage,
-        .cpu_visible = true,
-    };
-    const ghi::BufferDesc material_buffer_descs[] = {material_buffer_desc};
-    ghi::Buffer *material_buffer_outs[] = {&scene->material_ssbo};
-    if (const auto buffer_res = ghi::create_buffers(context->device, material_buffer_descs, material_buffer_outs);
-        buffer_res.is_err())
-    {
-      return fail(std::move(buffer_res.unwrap_err()));
-    }
-
-    ghi::DescriptorTable *global_table_outs[] = {&scene->global_descriptor_table};
-    if (const auto table_res =
-            ghi::create_descriptor_tables(context->device, false, context->global_ubo_layout, global_table_outs);
-        table_res.is_err())
-    {
-      return fail(std::move(table_res.unwrap_err()));
-    }
-
-    const ghi::DescriptorUpdate global_updates[] = {
-        {
-            .table = scene->global_descriptor_table,
-            .binding = 1,
-            .array_element = 0,
-
-            .buffer = scene->material_ssbo,
-            .buffer_offset = 0,
-            .buffer_range = 0,
-        },
-        {
-            .table = scene->global_descriptor_table,
-            .binding = 2,
-            .array_element = 0,
-
-            .image = context->shadow_map,
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-            .sampler = context->shadow_sampler, // WebGPU reads the depth map with textureLoad
-#endif
-        },
-    };
-    ghi::update_descriptor_tables(context->device, global_updates);
-
-    if (const auto geom_res = create_default_geometries(result); geom_res.is_err())
-      return fail(std::move(geom_res.unwrap_err()));
-
-    if (const auto tex_res = create_default_textures_and_materials(result); tex_res.is_err())
-      return fail(std::move(tex_res.unwrap_err()));
-
-    return result;
   }
 
-  /** @cond INTERNAL */
-  auto update_resources(Scene &scene) -> void
+  Scene::Scene(Scene &&) noexcept = default;
+  auto Scene::operator=(Scene &&) noexcept -> Scene & = default;
+  Scene::~Scene() = default;
+
+  Scene::State::~State()
   {
-    if AU_UNLIKELY (!scene->dirty_textures.empty())
+    // Moved away.
+    if (!context)
+      return;
+    iaghi::Device &device = use(context).device;
+    device.wait_idle();
+    for (const GeometryRecord &geometry : geometries)
     {
-      Vec<ghi::DescriptorUpdate> updates;
-      for (const auto index : scene->dirty_textures)
-      {
-#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
-        // No bindless array on WebGPU: each texture gets its own bind group.
-        if (scene->texture_tables.size() <= index)
-          scene->texture_tables.resize(static_cast<usize>(index) + 1u, nullptr);
-        if (!scene->texture_tables[index])
-        {
-          ghi::DescriptorTable *outs[] = {&scene->texture_tables[index]};
-          if (ghi::create_descriptor_tables(scene->context->device, false, scene->context->texture_layout, outs)
-                  .is_err())
-            continue;
-        }
-        updates.push_back(
-            {.table = scene->texture_tables[index], .binding = 0, .array_element = 0, .image = scene->textures[index]});
-        updates.push_back({.table = scene->texture_tables[index],
-                           .binding = 1,
-                           .array_element = 0,
-                           .sampler = ghi::utils::get_default_sampler(scene->context->device)});
-#else
-        updates.push_back({
-            .table = scene->global_descriptor_table,
-            .binding = 0,
-            .array_element = index,
-
-            .image = scene->textures[index],
-            .sampler = ghi::utils::get_default_sampler(scene->context->device),
-        });
-#endif
-      }
-
-      ghi::update_descriptor_tables(scene->context->device, Span<const ghi::DescriptorUpdate>(updates));
-
-      scene->dirty_textures.clear();
+      device.destroy_buffer(geometry.vertex_buffer);
+      device.destroy_buffer(geometry.index_buffer);
     }
-
-    if AU_UNLIKELY (!scene->dirty_materials.empty())
+    for (const TextureRecord &texture : textures)
     {
-      const auto ptr = static_cast<MaterialData *>(ghi::map_buffer(scene->context->device, scene->material_ssbo));
-
-      for (const auto index : scene->dirty_materials)
-      {
-        memcpy(ptr + index, &scene->materials[index], sizeof(MaterialData));
-      }
-
-      ghi::unmap_buffer(scene->context->device, scene->material_ssbo);
-
-      scene->dirty_materials.clear();
+      device.destroy_descriptor_table(texture.table);
+      device.destroy_image(texture.image);
     }
+    device.destroy_descriptor_table(table);
+    device.destroy_buffer(material_buffer);
   }
 
-  /** @endcond */
-
-  auto render_scene(Scene &scene) -> void
+  auto Context::create_scene() -> Result<Scene>
   {
-    const auto cmd = ghi::begin_frame(scene->context->device);
-
-    update_resources(scene);
-
-    const auto ptr = ghi::map_frame_bound_buffer(scene->context->device, scene->context->per_frame_ubo);
-    memcpy(ptr, &scene->context->per_frame_data, sizeof(PerFrameUBO));
-    ghi::unmap_buffer(scene->context->device, scene->context->per_frame_ubo);
-
-    u32 w, h;
-    ghi::get_swapchain_extent(scene->context->device, w, h);
-
-    u32 total_instances = 0;
-
-    if (scene->entities_dirty)
+    Scene::State state(m_state);
     {
-      scene->sorted_entities.clear();
-      scene->sorted_entities.reserve(scene->entities.size());
-      for (usize i = 0; i < scene->entities.size(); ++i)
-      {
-        if (scene->entities[i].geometry_data != nullptr)
-        {
-          scene->sorted_entities.push_back(i);
-        }
-      }
-
-      if (!scene->sorted_entities.empty())
-      {
-        // Group by geometry, then by diffuse texture, so each run is one instanced draw.
-        std::sort(scene->sorted_entities.begin(), scene->sorted_entities.end(), [&](usize a, usize b) {
-          const EntityData &ea = scene->entities[a];
-          const EntityData &eb = scene->entities[b];
-          if (ea.geometry_data != eb.geometry_data)
-            return ea.geometry_data < eb.geometry_data;
-          return entity_texture(*scene, ea) < entity_texture(*scene, eb);
-        });
-      }
-
-      scene->entities_dirty = false;
-    }
-
-    if (!scene->sorted_entities.empty())
-    {
-      const auto instance_ptr = static_cast<InstanceData *>(
-          ghi::map_frame_bound_buffer(scene->context->device, scene->context->instance_ssbo));
-
-      for (usize i = 0; i < scene->sorted_entities.size(); ++i)
-      {
-        if (total_instances >= scene->context->max_instances)
-          break;
-
-        const auto &entity = scene->entities[scene->sorted_entities[i]];
-        auto &instance_data = instance_ptr[total_instances];
-        instance_data.model_matrix = entity.transform_matrix;
-        const iamath::mat3 &nm = entity.normal_matrix;
-        const auto column = [](const iamath::vec3 &v) -> iamath::vec4 { return {v.x, v.y, v.z, 0.0f}; };
-        instance_data.normal_matrix_col0 = column(nm.x);
-        instance_data.normal_matrix_col1 = column(nm.y);
-        instance_data.normal_matrix_col2 = column(nm.z);
-        instance_data.material_index = static_cast<u32>(entity.material);
-
-        total_instances++;
-      }
-
-      ghi::unmap_buffer(scene->context->device, scene->context->instance_ssbo);
-    }
-
-    if (scene->context->per_frame_data.shadow_mapping_enabled)
-    {
-      ghi::ImageBarrier shadow_barriers[] = {
-          {
-              .image = scene->context->shadow_map,
-              .old_state = scene->context->shadow_map_needs_init ? ghi::EResourceState::Undefined
-                                                                 : ghi::EResourceState::GeneralRead,
-              .new_state = ghi::EResourceState::DepthTarget,
-          },
-          {
-              .image = scene->context->shadow_dummy_color,
-              .old_state = scene->context->shadow_map_needs_init ? ghi::EResourceState::Undefined
-                                                                 : ghi::EResourceState::ColorTarget,
-              .new_state = ghi::EResourceState::ColorTarget,
-          }};
-      scene->context->shadow_map_needs_init = false;
-      ghi::cmd_pipeline_barrier(cmd, {}, shadow_barriers);
-
-      ghi::ColorAttachment shadow_color_attachment{};
-      shadow_color_attachment.texture = scene->context->shadow_dummy_color;
-      shadow_color_attachment.load_op_clear = 0;
-      shadow_color_attachment.store_op_store = 0;
-
-      ghi::DepthAttachment shadow_depth_attachment{};
-      shadow_depth_attachment.texture = scene->context->shadow_map;
-      shadow_depth_attachment.clear_depth = 1.0f;
-      shadow_depth_attachment.load_op_clear = 1;
-      shadow_depth_attachment.store_op_store = 1;
-
-      const ghi::ColorAttachment shadow_colors[] = {shadow_color_attachment};
-      ghi::RenderingInfo shadow_rendering_info{.width = 2048,
-                                               .height = 2048,
-                                               .color_attachments = shadow_colors,
-                                               .depth_attachment = &shadow_depth_attachment};
-
-      ghi::cmd_begin_rendering(scene->context->device, cmd, shadow_rendering_info);
-      ghi::cmd_set_viewport(cmd, 0, 0, 2048.0f, 2048.0f);
-      ghi::cmd_set_scissor(cmd, 0, 0, 2048, 2048);
-
-      ghi::cmd_begin_pipeline(cmd, scene->context->shadow_pass_pipeline);
-#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
-      // Per-frame data only (group 0): the shadow map being written must not be bound here.
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, scene->context->shadow_pass_pipeline,
-                                                 scene->context->per_frame_descriptor_table);
+      ContextState &context = use(state.context);
+      state.material_buffer = AU_TRY(context.device.create_buffer({
+          .size = static_cast<u64>(context.limits.material_count) * sizeof(MaterialData),
+          .usage = iaghi::BufferUsage::StaticStorage,
+          .is_cpu_visible = true,
+          .name = "materials",
+      }));
+      state.table = AU_TRY(context.device.create_descriptor_table(context.renderer.scene_layout));
+      const iaghi::DescriptorUpdate updates[] = {
+          {.binding = 1, .buffer = state.material_buffer},
+          // On WebGPU, it has no sampler.
+#if IAVIS_IS_WEBGPU
+          // The shader reads its texels itself.
+          {.binding = 2, .image = context.renderer.shadow_map},
 #else
-      ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->shadow_pass_pipeline, scene->global_descriptor_table,
-                                     Span<const u32>{});
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->shadow_pass_pipeline,
-                                                 scene->context->per_frame_descriptor_table);
+          {.binding = 2, .image = context.renderer.shadow_map, .sampler = context.renderer.shadow_sampler},
 #endif
-      draw_batches(cmd, *scene, total_instances, scene->context->shadow_pass_pipeline, -1);
-
-      ghi::cmd_end_pipeline(cmd, scene->context->shadow_pass_pipeline);
-      ghi::cmd_end_rendering(cmd);
-
-      ghi::ImageBarrier to_read_barrier{
-          .image = scene->context->shadow_map,
-          .old_state = ghi::EResourceState::DepthTarget,
-          .new_state = ghi::EResourceState::GeneralRead,
       };
-      {
-        const ghi::ImageBarrier barriers[] = {to_read_barrier};
-        ghi::cmd_pipeline_barrier(cmd, {}, barriers);
-      }
+      AU_TRY_DISCARD(context.device.update_descriptor_table(state.table, updates));
     }
-    else if (scene->context->shadow_map_needs_init)
+
+    Scene scene(std::move(state));
+    const auto add_shape = [&](const Shape &shape) { return scene.create_geometry(shape.vertices, shape.indices); };
+    scene.m_state->quad = AU_TRY(add_shape(make_quad()));
+    scene.m_state->cube = AU_TRY(add_shape(make_cube()));
+    scene.m_state->sphere = AU_TRY(add_shape(make_sphere(16, 16)));
+    scene.m_state->cylinder = AU_TRY(add_shape(make_cylinder(16)));
+
+    scene.m_state->checkerboard = AU_TRY(scene.m_state->add_texture(
+        AU_TRY(iaghi::utils::create_checkerboard_image(use(scene.m_state->context).device))));
+    const u8 black[] = {0, 0, 0, 255};
+    scene.m_state->black_texture =
+        AU_TRY(scene.create_texture({.width = 1, .height = 1, .texels = black, .has_mip_maps = false}));
+    scene.m_state->default_material = AU_TRY(scene.create_material({.texture = scene.m_state->checkerboard}));
+    scene.m_state->black_material = AU_TRY(scene.create_material({.texture = scene.m_state->black_texture}));
+    return scene;
+  }
+
+  // -----------------------------------------------------------------------------
+  // Geometries
+  // -----------------------------------------------------------------------------
+
+  auto Scene::create_geometry(Span<const GeometryVertex> vertices, Span<const u32> indices) -> Result<Geometry>
+  {
+    if (indices.empty() || indices.size() % 3 != 0)
+      return fail(Status::InvalidArgument, "a geometry needs three indices for each triangle, and got {}",
+                  indices.size());
+    for (const u32 index : indices)
     {
-      ghi::ImageBarrier shadow_barriers[] = {{
-                                                 .image = scene->context->shadow_map,
-                                                 .old_state = ghi::EResourceState::Undefined,
-                                                 .new_state = ghi::EResourceState::GeneralRead,
-                                             },
-                                             {
-                                                 .image = scene->context->shadow_dummy_color,
-                                                 .old_state = ghi::EResourceState::Undefined,
-                                                 .new_state = ghi::EResourceState::ColorTarget,
-                                             }};
-      scene->context->shadow_map_needs_init = false;
-      ghi::cmd_pipeline_barrier(cmd, {}, shadow_barriers);
+      if (index >= vertices.size())
+        return fail(Status::InvalidArgument, "the index {} is too big, there are {} vertices", index, vertices.size());
     }
 
-    ghi::ColorAttachment color_attachment{};
-    color_attachment.texture = nullptr;
-    color_attachment.resolve_target = nullptr;
-    color_attachment.clear_color[0] = scene->context->clear_color[0];
-    color_attachment.clear_color[1] = scene->context->clear_color[1];
-    color_attachment.clear_color[2] = scene->context->clear_color[2];
-    color_attachment.clear_color[3] = scene->context->clear_color[3];
-    color_attachment.load_op_clear = 1;
-    color_attachment.store_op_store = 1;
+    iaghi::Device &device = use(m_state->context).device;
+    GeometryRecord geometry{.index_count = static_cast<u32>(indices.size())};
+    geometry.vertex_buffer = AU_TRY(device.create_buffer({
+        .size = vertices.size_bytes(),
+        .usage = iaghi::BufferUsage::Vertex,
+        .data = iaghi::bytes_of(vertices),
+        .name = "vertices",
+    }));
+    auto index_buffer = device.create_buffer({
+        .size = indices.size_bytes(),
+        .usage = iaghi::BufferUsage::Index,
+        .data = iaghi::bytes_of(indices),
+        .name = "indices",
+    });
+    if (index_buffer.is_err())
+    {
+      device.destroy_buffer(geometry.vertex_buffer);
+      return fail(std::move(index_buffer.unwrap_err()));
+    }
+    geometry.index_buffer = index_buffer.unwrap();
+    return add_record<GeometryKind>(m_state->geometries, geometry);
+  }
 
-    ghi::DepthAttachment depth_attachment{};
-    depth_attachment.texture = nullptr;
-    depth_attachment.clear_depth = 1.0f;
-    depth_attachment.load_op_clear = 1;
-    depth_attachment.store_op_store = 1;
+  auto Scene::destroy_geometry(Geometry geometry) -> bool
+  {
+    if (geometry == m_state->quad || geometry == m_state->cube || geometry == m_state->sphere ||
+        geometry == m_state->cylinder)
+      return false;
+    const auto record = take_out(m_state->geometries, geometry);
+    if (!record.has_value())
+      return false;
+    iaghi::Device &device = use(m_state->context).device;
+    device.destroy_buffer(record->vertex_buffer);
+    device.destroy_buffer(record->index_buffer);
+    m_state->is_order_old = true;
+    return true;
+  }
 
-    const ghi::ColorAttachment main_colors[] = {color_attachment};
-    ghi::RenderingInfo rendering_info{
-        .width = w, .height = h, .color_attachments = main_colors, .depth_attachment = &depth_attachment};
+  auto Scene::quad_geometry() const -> Geometry
+  {
+    return m_state->quad;
+  }
 
-    ghi::cmd_begin_rendering(scene->context->device, cmd, rendering_info);
+  auto Scene::cube_geometry() const -> Geometry
+  {
+    return m_state->cube;
+  }
 
-    ghi::cmd_set_viewport(cmd, 0, 0, (f32) w, (f32) h);
-    ghi::cmd_set_scissor(cmd, 0, 0, w, h);
+  auto Scene::sphere_geometry() const -> Geometry
+  {
+    return m_state->sphere;
+  }
 
-    ghi::cmd_begin_pipeline(cmd, scene->context->main_pass_pipeline);
+  auto Scene::cylinder_geometry() const -> Geometry
+  {
+    return m_state->cylinder;
+  }
 
-    ghi::cmd_bind_descriptor_table(cmd, 0, scene->context->main_pass_pipeline, scene->global_descriptor_table,
-                                   Span<const u32>{});
-    ghi::cmd_bind_frame_bound_descriptor_table(cmd, 1, scene->context->main_pass_pipeline,
-                                               scene->context->per_frame_descriptor_table);
+  // -----------------------------------------------------------------------------
+  // Textures
+  // -----------------------------------------------------------------------------
 
-#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
-    draw_batches(cmd, *scene, total_instances, scene->context->main_pass_pipeline, 2);
+  namespace
+  {
+    // Makes the image visible for the shaders. On WebGPU each texture has a table, and on Vulkan all share one.
+    auto show_texture(ContextState &context, iaghi::DescriptorTable scene_table, u32 index, TextureRecord &texture)
+        -> Result<void>
+    {
+      const iaghi::Sampler sampler = context.renderer.texture_sampler;
+#if IAVIS_IS_WEBGPU
+      AU_UNUSED(scene_table);
+      AU_UNUSED(index);
+      texture.table = AU_TRY(context.device.create_descriptor_table(context.renderer.texture_layout));
+      const iaghi::DescriptorUpdate updates[] = {
+          {.binding = 0, .image = texture.image},
+          {.binding = 1, .sampler = sampler},
+      };
+      return context.device.update_descriptor_table(texture.table, updates);
 #else
-    draw_batches(cmd, *scene, total_instances, scene->context->main_pass_pipeline, -1);
+      const iaghi::DescriptorUpdate updates[] = {
+          {.binding = 0, .array_element = index, .image = texture.image, .sampler = sampler},
+      };
+      return context.device.update_descriptor_table(scene_table, updates);
 #endif
+    }
+  } // namespace
 
-    ghi::cmd_end_pipeline(cmd, scene->context->main_pass_pipeline);
+  // Takes over the image, also if it fails.
+  auto Scene::State::add_texture(iaghi::Image image) -> Result<Texture>
+  {
+    ContextState &shared = use(context);
+    if (textures.size() >= shared.limits.texture_count)
+    {
+      shared.device.destroy_image(image);
+      return fail(Status::LimitExceeded, "there are {} textures already", textures.size());
+    }
+    const Texture texture = add_record<TextureKind>(textures, TextureRecord{.image = image});
+    TextureRecord record{.image = image};
+    auto shown = show_texture(shared, table, index_of(texture), record);
+    if (shown.is_err())
+    {
+      shared.device.destroy_descriptor_table(record.table);
+      shared.device.destroy_image(image);
+      textures.erase(to_key<TextureRecord>(texture));
+      return fail(std::move(shown.unwrap_err()));
+    }
+    if (auto added = textures.get_mut(to_key<TextureRecord>(texture)))
+      added->get() = record;
+    return texture;
+  }
 
-    ghi::cmd_end_rendering(cmd);
+  auto Scene::create_texture(const TextureOptions &options) -> Result<Texture>
+  {
+    const auto image = AU_TRY(iaghi::utils::create_image_from_rgba(use(m_state->context).device, options.width,
+                                                                   options.height, options.texels,
+                                                                   {.has_mip_maps = options.has_mip_maps}));
+    return m_state->add_texture(image);
+  }
 
-    ghi::end_frame(scene->context->device);
+  auto Scene::load_texture(StringView path, bool has_mip_maps) -> Result<Texture>
+  {
+    const auto image =
+        AU_TRY(iaghi::utils::load_image(use(m_state->context).device, path, {.has_mip_maps = has_mip_maps}));
+    return m_state->add_texture(image);
+  }
+
+  auto Scene::destroy_texture(Texture texture) -> bool
+  {
+    if (texture == m_state->checkerboard || texture == m_state->black_texture)
+      return false;
+    const auto record = take_out(m_state->textures, texture);
+    if (!record.has_value())
+      return false;
+    ContextState &context = use(m_state->context);
+    // The materials and the table below are for all pictures.
+    context.device.wait_idle();
+#if !IAVIS_IS_WEBGPU
+    // The table must not keep an image that is gone.
+    if (auto stand_in = copy_record(m_state->textures, m_state->checkerboard))
+    {
+      if (const auto shown = show_texture(context, m_state->table, index_of(texture), *stand_in); shown.is_err())
+        auxid::get_thread_logger().warn("a texture is still in the table: {}", shown.unwrap_err().describe());
+    }
+#endif
+    context.device.destroy_descriptor_table(record->table);
+    context.device.destroy_image(record->image);
+
+    Vec<MaterialRecord> old_materials;
+    for (const MaterialRecord &material : m_state->materials)
+    {
+      if (material.texture == texture)
+        old_materials.push_back(material);
+    }
+    for (const MaterialRecord &material : old_materials)
+    {
+      if (const auto written = m_state->write_material(material); written.is_err())
+        auxid::get_thread_logger().warn("a material keeps its old texture: {}", written.unwrap_err().describe());
+    }
+    m_state->is_order_old = true;
+    return true;
+  }
+
+  auto Scene::default_texture() const -> Texture
+  {
+    return m_state->checkerboard;
+  }
+
+  auto Scene::black_texture() const -> Texture
+  {
+    return m_state->black_texture;
+  }
+
+  // -----------------------------------------------------------------------------
+  // Materials
+  // -----------------------------------------------------------------------------
+
+  auto Scene::State::write_material(const MaterialRecord &material) -> Result<void>
+  {
+    // The material may outlive its texture.
+    const bool has_texture = copy_record(textures, material.texture).has_value();
+    const MaterialData data{
+        .diffuse_index = index_of(has_texture ? material.texture : checkerboard),
+        .diffuse_color = pack(material.color),
+    };
+    iaghi::Device &device = use(context).device;
+    const u32 index = index_of(material.id);
+    if (index < written_material_count)
+      device.wait_idle();
+    written_material_count = std::max(written_material_count, index + 1);
+    return device.write_buffer(material_buffer, iaghi::bytes_of(data), static_cast<u64>(index) * sizeof(MaterialData));
+  }
+
+  auto Scene::create_material(const MaterialOptions &options) -> Result<Material>
+  {
+    const Texture texture = options.texture.is_none() ? m_state->checkerboard : options.texture;
+    if (!copy_record(m_state->textures, texture).has_value())
+      return no_such("texture", texture);
+    if (m_state->materials.size() >= look_at_state(m_state->context).limits.material_count)
+      return fail(Status::LimitExceeded, "there are {} materials already", m_state->materials.size());
+
+    MaterialRecord record{.texture = texture, .color = options.color};
+    record.id = add_record<MaterialKind>(m_state->materials, record);
+    if (auto added = m_state->materials.get_mut(to_key<MaterialRecord>(record.id)))
+      added->get() = record;
+    if (auto written = m_state->write_material(record); written.is_err())
+    {
+      m_state->materials.erase(to_key<MaterialRecord>(record.id));
+      return fail(std::move(written.unwrap_err()));
+    }
+    return record.id;
+  }
+
+  auto Scene::destroy_material(Material material) -> bool
+  {
+    if (material == m_state->default_material || material == m_state->black_material)
+      return false;
+    if (!take_out(m_state->materials, material).has_value())
+      return false;
+    m_state->is_order_old = true;
+    return true;
+  }
+
+  auto Scene::default_material() const -> Material
+  {
+    return m_state->default_material;
+  }
+
+  auto Scene::black_material() const -> Material
+  {
+    return m_state->black_material;
+  }
+
+  // -----------------------------------------------------------------------------
+  // Entities
+  // -----------------------------------------------------------------------------
+
+  auto Scene::create_entity(Geometry geometry, Material material, const iamath::mat4 &transform) -> Result<Entity>
+  {
+    if (material.is_none())
+      material = m_state->default_material;
+    if (!copy_record(m_state->geometries, geometry).has_value())
+      return no_such("geometry", geometry);
+    if (!copy_record(m_state->materials, material).has_value())
+      return no_such("material", material);
+
+    EntityRecord record{.geometry = geometry, .material = material};
+    record.id = add_record<EntityKind>(m_state->entities, record);
+    if (auto added = m_state->entities.get_mut(to_key<EntityRecord>(record.id)))
+      added->get() = record;
+    m_state->is_order_old = true;
+    AU_TRY_DISCARD(set_entity_transform(record.id, transform));
+    return record.id;
+  }
+
+  auto Scene::destroy_entity(Entity entity) -> bool
+  {
+    if (!take_out(m_state->entities, entity).has_value())
+      return false;
+    m_state->is_order_old = true;
+    return true;
+  }
+
+  auto Scene::set_entity_transform(Entity entity, const iamath::mat4 &transform) -> Result<void>
+  {
+    if (entity.is_none())
+      return no_such("entity", entity);
+    auto found = m_state->entities.get_mut(to_key<EntityRecord>(entity));
+    if (!found.has_value())
+      return no_such("entity", entity);
+    EntityRecord &record = found->get();
+    record.transform = transform;
+    // An entity that is flattened to nothing has no normals. It is not seen either, so any will do.
+    record.normal_matrix = iamath::normal_matrix(transform).value_or(iamath::mat3{});
+    return {};
+  }
+
+  // -----------------------------------------------------------------------------
+  // Drawing
+  // -----------------------------------------------------------------------------
+
+  auto Scene::State::update_order() -> void
+  {
+    if (!is_order_old)
+      return;
+    is_order_old = false;
+
+    order.clear();
+    for (const EntityRecord &entity : entities)
+    {
+      if (!copy_record(geometries, entity.geometry).has_value())
+        continue;
+      Material material = entity.material;
+      auto record = copy_record(materials, material);
+      if (!record.has_value())
+      {
+        material = default_material;
+        record = copy_record(materials, material);
+      }
+      const bool has_texture = record.has_value() && copy_record(textures, record->texture).has_value();
+      order.push_back({
+          .entity = entity.id,
+          .geometry = entity.geometry,
+          .material_index = index_of(material),
+          .texture = has_texture ? record->texture : checkerboard,
+      });
+    }
+    std::ranges::sort(order, [](const DrawnEntity &a, const DrawnEntity &b) {
+      if (a.geometry != b.geometry)
+        return a.geometry.value < b.geometry.value;
+      return a.texture.value < b.texture.value;
+    });
+    if (const u32 limit = look_at_state(context).limits.entity_count; order.size() > limit)
+    {
+      auxid::get_thread_logger().warn("only {} of {} entities are drawn", limit, order.size());
+      order.resize(limit);
+    }
+
+    batches.clear();
+    for (usize i = 0; i < order.size(); ++i)
+    {
+      const DrawnEntity &entity = order[i];
+      const bool is_same = i > 0 && order[i - 1].geometry == entity.geometry &&
+                           (!IAVIS_IS_WEBGPU || order[i - 1].texture == entity.texture);
+      if (!is_same)
+      {
+        batches.push_back({
+            .geometry = copy_record(geometries, entity.geometry).value_or(GeometryRecord{}),
+            .texture_table = copy_record(textures, entity.texture).value_or(TextureRecord{}).table,
+            .first = static_cast<u32>(i),
+        });
+      }
+      ++batches.back().count;
+    }
+  }
+
+  auto Scene::State::write_instances() -> Result<void>
+  {
+    if (order.empty())
+      return {};
+    instances.clear();
+    for (const DrawnEntity &drawn : order)
+    {
+      const auto entity = entities.get(to_key<EntityRecord>(drawn.entity));
+      if (!entity.has_value())
+        return fail(Status::Internal, "an entity is missing");
+      const EntityRecord &record = entity->get();
+      instances.push_back({
+          .model_matrix = record.transform,
+          .normal_matrix_col0 = to_vec4(record.normal_matrix.x),
+          .normal_matrix_col1 = to_vec4(record.normal_matrix.y),
+          .normal_matrix_col2 = to_vec4(record.normal_matrix.z),
+          .material_index = drawn.material_index,
+      });
+    }
+    ContextState &shared = use(context);
+    return shared.device.write_buffer(shared.renderer.instance_buffer, iaghi::bytes_of(instances));
+  }
+
+  auto Scene::State::draw_batches(iaghi::Frame &frame, bool has_textures) const -> void
+  {
+    for (const Batch &batch : batches)
+    {
+      if (IAVIS_IS_WEBGPU && has_textures)
+        frame.bind_descriptor_table(2, batch.texture_table);
+      frame.bind_vertex_buffer(0, batch.geometry.vertex_buffer);
+      frame.bind_index_buffer(batch.geometry.index_buffer, iaghi::IndexType::U32);
+      frame.draw_indexed(batch.geometry.index_count, batch.count, 0, 0, batch.first);
+    }
+  }
+
+  auto Scene::State::draw_shadows(iaghi::Frame &frame) -> void
+  {
+    using enum iaghi::ResourceState;
+    ContextState &shared = use(context);
+    const Renderer renderer = shared.renderer;
+    const bool is_new = shared.is_shadow_map_new;
+    shared.is_shadow_map_new = false;
+
+    if (shared.frame.has_shadows == 0)
+    {
+      // The shaders name the map even if they do not look at it.
+      const iaghi::ImageBarrier barriers[] = {{.image = renderer.shadow_map, .after = GeneralRead},
+                                              {.image = renderer.shadow_color, .after = ColorTarget}};
+      if (is_new)
+        frame.barrier(barriers);
+      return;
+    }
+
+    const iaghi::ImageBarrier before[] = {
+        {.image = renderer.shadow_map, .before = is_new ? Undefined : GeneralRead, .after = DepthTarget},
+        {.image = renderer.shadow_color, .before = is_new ? Undefined : ColorTarget, .after = ColorTarget},
+    };
+    frame.barrier(before);
+
+    const iaghi::ColorAttachment colors[] = {
+        {.image = renderer.shadow_color, .is_cleared = false, .is_stored = false}};
+    frame.begin_render_pass({
+        .width = SHADOW_MAP_SIZE,
+        .height = SHADOW_MAP_SIZE,
+        .colors = colors,
+        .depth = iaghi::DepthAttachment{.image = renderer.shadow_map, .is_stored = true},
+    });
+    frame.bind_pipeline(renderer.shadow_pipeline);
+    frame.bind_descriptor_table(0, renderer.frame_table);
+    draw_batches(frame, false);
+    frame.end_render_pass();
+
+    const iaghi::ImageBarrier after[] = {
+        {.image = renderer.shadow_map, .before = DepthTarget, .after = GeneralRead}};
+    frame.barrier(after);
+  }
+
+  auto Scene::State::draw_picture(iaghi::Frame &frame) const -> void
+  {
+    const ContextState &shared = look_at_state(context);
+    const Color &color = shared.background;
+    const iaghi::ColorAttachment colors[] = {{.clear_color = {color.r, color.g, color.b, 1.0f}}};
+    frame.begin_render_pass({.colors = colors, .depth = iaghi::DepthAttachment{}});
+    frame.bind_pipeline(shared.renderer.main_pipeline);
+    frame.bind_descriptor_table(0, table);
+    frame.bind_descriptor_table(1, shared.renderer.frame_table);
+    draw_batches(frame, true);
+    frame.end_render_pass();
+  }
+
+  auto Scene::draw() -> Result<bool>
+  {
+    m_state->update_order();
+    auto begun = AU_TRY(use(m_state->context).device.begin_frame());
+    if (!begun.has_value())
+      return false;
+    iaghi::Frame &frame = *begun;
+    {
+      ContextState &context = use(m_state->context);
+      AU_TRY_DISCARD(context.device.write_buffer(context.renderer.frame_buffer, iaghi::bytes_of(context.frame)));
+    }
+    AU_TRY_DISCARD(m_state->write_instances());
+    m_state->draw_shadows(frame);
+    m_state->draw_picture(frame);
+    AU_TRY_DISCARD(std::move(frame).end());
+    return true;
   }
 } // namespace iavis

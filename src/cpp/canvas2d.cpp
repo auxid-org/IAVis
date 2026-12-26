@@ -7,1362 +7,994 @@
 // A copy of this license is included in the LICENSE file at the root of this project,
 // and is also available at <https://www.apache.org/licenses/LICENSE-2.0>.
 
-module;
 
-#include <auxid/macros.hpp>
+// The canvas: compute shaders write the numbers of what is visible, and one indirect draw for each kind draws it.
+
+module;
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <vector>
+#include <memory>
+#include <utility>
+
+#include <auxid/macros.hpp>
+#include <auxid/validator.hpp>
 
 #if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
+#define IAVIS_IS_WEBGPU 1
+#else
+#define IAVIS_IS_WEBGPU 0
+#endif
+
+module iavis.canvas2d;
+
+import auxid;
+import iaghi;
+import iavis.scene2d;
+import iavis.spatial;
+import iavis.text;
+#if !IAVIS_IS_WEBGPU
+// Not there on the web, where only the 3D part needs it.
+import iaghi.utils;
+#endif
+
+#if IAVIS_IS_WEBGPU
 #include "../hpp/canvas2d_shaders_wgsl.hpp"
 #else
 #include "../hpp/canvas2d_shaders_glsl.hpp"
 #endif
 
-module iavis.canvas2d;
-
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-import iaghi.utils;
-#endif
-
 namespace iavis
 {
-  using namespace au;
+  using iaghi::BindingLayoutEntry;
+  using iaghi::BindingType;
+  using iaghi::BlendMode;
+  using iaghi::BufferUsage;
+  using iaghi::DescriptorUpdate;
+  using iaghi::ShaderStage;
 
   namespace
   {
-    // Mirrors CameraUniforms in canvas2d_shaders_wgsl.hpp & canvas2d_shaders_glsl.hpp (112 bytes, 16-byte aligned)
-    struct alignas(16) CameraUniformsGpu
-    {
-      f32 origin_x;
-      f32 origin_y;
-      f32 zoom;
-      f32 viewport_w;
-      f32 viewport_h;
-      f32 dpr;
-      u32 lod_level;
-      u32 card_count;
-      u32 bezier_count;
-      u32 selected_card;
-      u32 hovered_card;
-      u32 max_vis_cards;
-      u32 max_vis_markers;
-      u32 max_vis_beziers;
-      f32 frustum_min_x;
-      f32 frustum_min_y;
-      f32 frustum_max_x;
-      f32 frustum_max_y;
-      f32 time_sec;
-      f32 sdf_px_range;
-      u32 selected_bezier;
-      u32 hovered_marker;
-      u32 snap_marker;
-      u32 dragging_card;
-      u32 prim_count;
-      u32 max_vis_prims;
-      u32 output_is_srgb;
-      u32 pad1;
-    };
-    static_assert(sizeof(CameraUniformsGpu) == 112);
+    // -----------------------------------------------------------------------------
+    // What the shaders read, so the order and the gaps matter
+    // -----------------------------------------------------------------------------
 
-    // Mirrors OverlayWireUniforms in canvas2d_shaders_wgsl.hpp & canvas2d_shaders_glsl.hpp (32 bytes, 16-byte aligned)
-    struct alignas(16) OverlayWireUniformsGpu
+    struct CameraData
     {
-      f32 x0;
-      f32 y0;
-      f32 x1;
-      f32 y1;
-      u32 rgba;
-      u32 is_snapped;
-      u32 is_active;
-      u32 pad;
+      f32 origin_x{0.0f};
+      f32 origin_y{0.0f};
+      f32 zoom{1.0f};
+      f32 viewport_w{0.0f};
+      f32 viewport_h{0.0f};
+      f32 dpr{1.0f};
+      u32 lod_level{0};
+      u32 card_count{0};
+      u32 bezier_count{0};
+      u32 selected_card{INVALID_INDEX};
+      u32 hovered_card{INVALID_INDEX};
+      u32 max_vis_cards{0};
+      u32 max_vis_markers{0};
+      u32 max_vis_beziers{0};
+      f32 frustum_min_x{0.0f};
+      f32 frustum_min_y{0.0f};
+      f32 frustum_max_x{0.0f};
+      f32 frustum_max_y{0.0f};
+      f32 time_sec{0.0f};
+      f32 sdf_px_range{0.0f};
+      u32 selected_bezier{INVALID_INDEX};
+      u32 hovered_marker{INVALID_INDEX};
+      u32 snap_marker{INVALID_INDEX};
+      u32 dragging_card{INVALID_INDEX};
+      u32 prim_count{0};
+      u32 max_vis_prims{0};
+      u32 output_is_srgb{0};
+      u32 pad{0};
     };
-    static_assert(sizeof(OverlayWireUniformsGpu) == 32);
+    static_assert(sizeof(CameraData) == 112);
 
-    [[nodiscard]] auto compute_capacity_with_headroom(u32 count, u32 min_slots) noexcept -> u32
+    struct OverlayWireData
     {
-      const u32 extra = std::min<u32>(std::max<u32>(min_slots, count / 8u), 8192u);
-      return std::max<u32>(min_slots, count + extra);
+      f32 x0{0.0f};
+      f32 y0{0.0f};
+      f32 x1{0.0f};
+      f32 y1{0.0f};
+      u32 rgba{0};
+      u32 is_snapped{0};
+      u32 is_active{0};
+      u32 pad{0};
+    };
+    static_assert(sizeof(OverlayWireData) == 32);
+
+    // One indirect draw is four numbers, and there is one for each kind.
+    constexpr u32 DRAW_SIZE = 4 * sizeof(u32);
+    constexpr u64 CARD_DRAW = 0;
+    constexpr u64 MARKER_DRAW = DRAW_SIZE;
+    constexpr u64 BEZIER_DRAW = 2 * DRAW_SIZE;
+    constexpr u64 PRIMITIVE_DRAW = 3 * DRAW_SIZE;
+
+    // How many each compute shader looks at in one group.
+    constexpr u32 GROUP_SIZE = 256;
+
+    // -----------------------------------------------------------------------------
+    // Lists on the GPU
+    // -----------------------------------------------------------------------------
+
+    // A buffer with room for more than is in it.
+    struct StoredList
+    {
+      iaghi::Buffer buffer{};
+      u32 capacity{0};
+    };
+
+    // Everything that never changes after the start.
+    struct Pipelines
+    {
+      iaghi::Pipeline reset_draws{};
+      iaghi::Pipeline cull_cards{};
+      iaghi::Pipeline cull_beziers{};
+      iaghi::Pipeline cull_primitives{};
+      iaghi::Pipeline clamp_draws{};
+
+      iaghi::Pipeline grid{};
+      iaghi::Pipeline clusters{};
+      iaghi::Pipeline beziers{};
+      iaghi::Pipeline primitives{};
+      iaghi::Pipeline cards{};
+      iaghi::Pipeline markers{};
+      iaghi::Pipeline text{};
+      iaghi::Pipeline overlay_wire{};
+      iaghi::Pipeline overlay_primitives{};
+    };
+
+    struct Layouts
+    {
+      iaghi::BindingLayout cull{};
+      iaghi::BindingLayout grid{};
+      // For a list of which everything is drawn.
+      iaghi::BindingLayout list{};
+      // For a list with the numbers of what is visible.
+      iaghi::BindingLayout visible_list{};
+      iaghi::BindingLayout text{};
+      iaghi::BindingLayout overlay_wire{};
+    };
+
+    struct Tables
+    {
+      iaghi::DescriptorTable cull{};
+      iaghi::DescriptorTable grid{};
+      iaghi::DescriptorTable clusters{};
+      iaghi::DescriptorTable overlay_primitives{};
+      iaghi::DescriptorTable beziers{};
+      iaghi::DescriptorTable cards{};
+      iaghi::DescriptorTable markers{};
+      iaghi::DescriptorTable primitives{};
+      iaghi::DescriptorTable text{};
+      iaghi::DescriptorTable overlay_wire{};
+    };
+
+    struct Buffers
+    {
+      iaghi::Buffer camera{};
+      iaghi::Buffer overlay_wire{};
+      // One part for each frame that the GPU may still be reading.
+      iaghi::Buffer patches{};
+      iaghi::Buffer draws{};
+      iaghi::Buffer visible_cards{};
+      iaghi::Buffer visible_markers{};
+      iaghi::Buffer visible_beziers{};
+      iaghi::Buffer visible_primitives{};
+      iaghi::Buffer clusters{};
+    };
+
+    // Records that go from the patches to one of the lists.
+    struct PendingCopy
+    {
+      iaghi::Buffer destination{};
+      u64 source_offset{0};
+      u64 destination_offset{0};
+      u64 size{0};
+    };
+
+    // Room for some more, so that adding things one by one does not send everything each time.
+    auto capacity_for(usize count, u32 least) -> u32
+    {
+      const u32 needed = static_cast<u32>(count);
+      return needed + std::clamp(needed / 8, least, 8192u);
     }
 
-    // Sorts and de-duplicates the dirty index lists, then returns the staging bytes the patches need.
-    auto dedup_and_measure_patches(DirtyPatches2D &dirty) -> u64
+    auto remove_doubles(Vec<u32> &indices) -> void
     {
-      auto dedup = [](au::Vec<u32> &v) {
-        if (v.size() > 1)
-        {
-          std::sort(v.begin(), v.end());
-          auto last = std::unique(v.begin(), v.end());
-          v.resize(static_cast<usize>(last - v.begin()));
-        }
-      };
-      dedup(dirty.cards);
-      dedup(dirty.markers);
-      dedup(dirty.beziers);
-      dedup(dirty.primitives);
+      if (indices.size() < 2)
+        return;
+      std::ranges::sort(indices);
+      usize kept = 1;
+      for (usize i = 1; i < indices.size(); ++i)
+      {
+        const u32 index = indices[i];
+        if (index != indices[kept - 1])
+          indices[kept++] = index;
+      }
+      indices.resize(kept);
+    }
 
+    // In bytes.
+    auto size_of_patches(const DirtyPatches2D &dirty) -> u64
+    {
       return static_cast<u64>(dirty.cards.size()) * sizeof(Card2D) +
              static_cast<u64>(dirty.markers.size()) * sizeof(Marker2D) +
              static_cast<u64>(dirty.beziers.size()) * sizeof(Bezier2D) +
              static_cast<u64>(dirty.primitives.size()) * sizeof(Primitive2D);
     }
 
-    auto concat_sources(const char *a, const char *b, const char *c = nullptr) -> String
+    auto is_srgb(iaghi::Format format) -> bool
     {
-      const usize la = std::strlen(a);
-      const usize lb = std::strlen(b);
-      const usize lc = c ? std::strlen(c) : 0u;
-      String out;
-      out.reserve(la + lb + lc + 8u);
-      out.append(a);
-      out.push_back('\n');
-      out.append(b);
-      if (c)
-      {
-        out.push_back('\n');
-        out.append(c);
-      }
-      return out;
+      return format == iaghi::Format::R8G8B8A8Srgb || format == iaghi::Format::B8G8R8A8Srgb;
     }
 
-    auto build_graphics_pipeline(ghi::Device device, ghi::Shader vs, ghi::Shader fs, ghi::BindingLayout layout,
-                                 ghi::EBlendMode blend_mode, bool enable_depth_test) -> Result<ghi::Pipeline>
+    auto srgb_to_linear(f32 channel) -> f32
     {
-      // Supply explicit color + D32Sfloat depth formats so all pipelines match the depth-attached render pass!
-      const ghi::EFormat color_fmt = ghi::get_swapchain_format(device);
-      const ghi::GraphicsPipelineDesc desc{
-          .vertex_shader = vs,
-          .fragment_shader = fs,
-          .depth_target_format = ghi::EFormat::D32Sfloat,
-          .color_target_formats = Span<const ghi::EFormat>(&color_fmt, 1),
-          .enable_depth_test = enable_depth_test,
-          .cull_mode = ghi::ECullMode::None,
-          .blend_mode = blend_mode,
-          .polygon_mode = ghi::EPolygonMode::Fill,
-          .primitive_type = ghi::EPrimitiveType::TriangleList,
-          .binding_layouts = Span<const ghi::BindingLayout>(&layout, 1),
-          .vertex_bindings = {},
-          .vertex_attributes = {},
-          .push_constant_ranges = {},
-      };
-
-      auto pipe_res = ghi::create_graphics_pipeline(device, desc);
-      ghi::destroy_shaders(device, ghi::span_from({vs, fs}));
-      return pipe_res;
+      const f32 c = std::clamp(channel, 0.0f, 1.0f);
+      return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
     }
 
-#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
-    auto create_graphics_stage_wgsl(ghi::Device device, const char *wgsl_body, const char *vs_entry,
-                                    const char *fs_entry, ghi::BindingLayout layout, ghi::EBlendMode blend_mode,
-                                    bool enable_depth_test) -> Result<ghi::Pipeline>
-    {
-      const String src = concat_sources(canvas2d_wgsl::COMMON_TYPES_WGSL, wgsl_body);
-      const StringView sv(src.data(), src.size());
+    // -----------------------------------------------------------------------------
+    // Pipelines
+    // -----------------------------------------------------------------------------
 
-      AU_TRY_VAR(vs, ghi::create_shader_from_wgsl(device, sv, ghi::EShaderStage::Vertex, vs_entry));
-      auto fs_res = ghi::create_shader_from_wgsl(device, sv, ghi::EShaderStage::Fragment, fs_entry);
-      if (!fs_res)
-      {
-        ghi::destroy_shaders(device, ghi::span_from({vs}));
-        return fail(fs_res.error());
-      }
-      return build_graphics_pipeline(device, vs, fs_res.unwrap(), layout, blend_mode, enable_depth_test);
-    }
+    // On WebGPU the two stages are functions in one text, and on Vulkan they are two texts.
+    struct AU_LIFETIME(a) DrawSource
+    {
+#if IAVIS_IS_WEBGPU
+      StringView AU_IN(a) code{};
+      StringView AU_IN(a) vertex_entry{};
+      StringView AU_IN(a) fragment_entry{};
 #else
-    auto create_graphics_stage_glsl(ghi::Device device, const char *vs_body, const char *fs_body,
-                                    ghi::BindingLayout layout, ghi::EBlendMode blend_mode, bool enable_depth_test)
-        -> Result<ghi::Pipeline>
-    {
-      const String vs_src = concat_sources(canvas2d_glsl::COMMON_TYPES_GLSL, vs_body);
-      const String fs_src = concat_sources(canvas2d_glsl::COMMON_TYPES_GLSL, fs_body);
-
-      AU_TRY_VAR(vs, ghi::utils::create_shader_from_glsl(device, vs_src.c_str(), ghi::EShaderStage::Vertex));
-      auto fs_res = ghi::utils::create_shader_from_glsl(device, fs_src.c_str(), ghi::EShaderStage::Fragment);
-      if (!fs_res)
-      {
-        ghi::destroy_shaders(device, ghi::span_from({vs}));
-        return fail(fs_res.error());
-      }
-      return build_graphics_pipeline(device, vs, fs_res.unwrap(), layout, blend_mode, enable_depth_test);
-    }
-
-    auto create_compute_stage_glsl(ghi::Device device, const char *cs_body, ghi::BindingLayout layout)
-        -> Result<ghi::Pipeline>
-    {
-      const String src = concat_sources(canvas2d_glsl::COMMON_TYPES_GLSL, canvas2d_glsl::CULL_BINDINGS_GLSL, cs_body);
-      AU_TRY_VAR(cs, ghi::utils::create_shader_from_glsl(device, src.c_str(), ghi::EShaderStage::Compute));
-      const ghi::ComputePipelineDesc cpd{
-          .compute_shader = cs,
-          .binding_layouts = Span<const ghi::BindingLayout>(&layout, 1),
-          .push_constant_ranges = {},
-      };
-      auto pipe_res = ghi::create_compute_pipeline(device, cpd);
-      ghi::destroy_shaders(device, ghi::span_from({cs}));
-      return pipe_res;
-    }
+      StringView AU_IN(a) vertex_code{};
+      StringView AU_IN(a) fragment_code{};
 #endif
+    };
+
+    auto create_draw_pipeline(iaghi::Device &device, iaghi::BindingLayout layout, const DrawSource &source,
+                              bool has_depth_test, BlendMode blend_mode = BlendMode::Alpha) -> Result<iaghi::Pipeline>
+    {
+#if IAVIS_IS_WEBGPU
+      const String code = String::format("{}\n{}", canvas2d_wgsl::COMMON_TYPES_WGSL, source.code);
+      const auto vertex = AU_TRY(device.create_shader_from_wgsl(code, ShaderStage::Vertex, source.vertex_entry));
+      const auto fragment = AU_TRY(device.create_shader_from_wgsl(code, ShaderStage::Fragment, source.fragment_entry));
+#else
+      using iaghi::utils::create_shader_from_glsl;
+      const String vertex_code = String::format("{}\n{}", canvas2d_glsl::COMMON_TYPES_GLSL, source.vertex_code);
+      const String fragment_code = String::format("{}\n{}", canvas2d_glsl::COMMON_TYPES_GLSL, source.fragment_code);
+      const auto vertex = AU_TRY(create_shader_from_glsl(device, vertex_code, ShaderStage::Vertex));
+      const auto fragment = AU_TRY(create_shader_from_glsl(device, fragment_code, ShaderStage::Fragment));
+#endif
+      const iaghi::BindingLayout layouts[] = {layout};
+      const auto pipeline = AU_TRY(device.create_graphics_pipeline({
+          .vertex_shader = vertex,
+          .fragment_shader = fragment,
+          // All are drawn in one pass, which has a depth image.
+          .depth_format = device.screen_depth_format(),
+          .has_depth_test = has_depth_test,
+          .cull_mode = iaghi::CullMode::None,
+          .blend_mode = blend_mode,
+          .binding_layouts = layouts,
+      }));
+      device.destroy_shader(vertex);
+      device.destroy_shader(fragment);
+      return pipeline;
+    }
+
+    // `source` is a function of the shader on WebGPU, and the code of one on Vulkan.
+    auto create_cull_pipeline(iaghi::Device &device, iaghi::BindingLayout layout, StringView source)
+        -> Result<iaghi::Pipeline>
+    {
+#if IAVIS_IS_WEBGPU
+      const String code = String::format("{}\n{}", canvas2d_wgsl::COMMON_TYPES_WGSL, canvas2d_wgsl::CULL_COMPUTE_WGSL);
+      const auto shader = AU_TRY(device.create_shader_from_wgsl(code, ShaderStage::Compute, source));
+#else
+      const String code = String::format("{}\n{}\n{}", canvas2d_glsl::COMMON_TYPES_GLSL,
+                                         canvas2d_glsl::CULL_BINDINGS_GLSL, source);
+      const auto shader = AU_TRY(iaghi::utils::create_shader_from_glsl(device, code, ShaderStage::Compute));
+#endif
+      const iaghi::BindingLayout layouts[] = {layout};
+      const auto pipeline =
+          AU_TRY(device.create_compute_pipeline({.compute_shader = shader, .binding_layouts = layouts}));
+      device.destroy_shader(shader);
+      return pipeline;
+    }
+
+    auto create_pipelines(iaghi::Device &device, const Layouts &layouts) -> Result<Pipelines>
+    {
+#if IAVIS_IS_WEBGPU
+      using namespace canvas2d_wgsl;
+      constexpr StringView RESET = "reset_indirect";
+      constexpr StringView CULL_CARDS = "cull_cards";
+      constexpr StringView CULL_BEZIERS = "cull_beziers";
+      constexpr StringView CULL_PRIMITIVES = "cull_prims";
+      constexpr StringView CLAMP = "clamp_indirect";
+      const DrawSource grid{GRID_WGSL, "vs_grid", "fs_grid"};
+      const DrawSource clusters{CLUSTER_WGSL, "vs_cluster", "fs_cluster"};
+      const DrawSource beziers{BEZIER_WGSL, "vs_bezier", "fs_bezier"};
+      const DrawSource primitives{PRIMITIVE_WGSL, "vs_primitive", "fs_primitive"};
+      const DrawSource cards{CARD_WGSL, "vs_card", "fs_card"};
+      const DrawSource markers{MARKER_WGSL, "vs_marker", "fs_marker"};
+      const DrawSource text{TEXT_WGSL, "vs_text", "fs_text"};
+      const DrawSource overlay_wire{OVERLAY_WIRE_WGSL, "vs_overlay_wire", "fs_overlay_wire"};
+      const DrawSource overlay_primitives{OVERLAY_PRIMITIVE_WGSL, "vs_overlay_primitive", "fs_overlay_primitive"};
+#else
+      using namespace canvas2d_glsl;
+      constexpr StringView RESET = CS_RESET_INDIRECT_GLSL;
+      constexpr StringView CULL_CARDS = CS_CULL_CARDS_GLSL;
+      constexpr StringView CULL_BEZIERS = CS_CULL_BEZIERS_GLSL;
+      constexpr StringView CULL_PRIMITIVES = CS_CULL_PRIMS_GLSL;
+      constexpr StringView CLAMP = CS_CLAMP_INDIRECT_GLSL;
+      const DrawSource grid{VS_GRID_GLSL, FS_GRID_GLSL};
+      const DrawSource clusters{VS_CLUSTER_GLSL, FS_CLUSTER_GLSL};
+      const DrawSource beziers{VS_BEZIER_GLSL, FS_BEZIER_GLSL};
+      const DrawSource primitives{VS_PRIMITIVE_GLSL, FS_PRIMITIVE_GLSL};
+      const DrawSource cards{VS_CARD_GLSL, FS_CARD_GLSL};
+      const DrawSource markers{VS_MARKER_GLSL, FS_MARKER_GLSL};
+      const DrawSource text{VS_TEXT_GLSL, FS_TEXT_GLSL};
+      const DrawSource overlay_wire{VS_OVERLAY_WIRE_GLSL, FS_OVERLAY_WIRE_GLSL};
+      const DrawSource overlay_primitives{VS_OVERLAY_PRIMITIVE_GLSL, FS_PRIMITIVE_GLSL};
+#endif
+      Pipelines p;
+      p.reset_draws = AU_TRY(create_cull_pipeline(device, layouts.cull, RESET));
+      p.cull_cards = AU_TRY(create_cull_pipeline(device, layouts.cull, CULL_CARDS));
+      p.cull_beziers = AU_TRY(create_cull_pipeline(device, layouts.cull, CULL_BEZIERS));
+      p.cull_primitives = AU_TRY(create_cull_pipeline(device, layouts.cull, CULL_PRIMITIVES));
+      p.clamp_draws = AU_TRY(create_cull_pipeline(device, layouts.cull, CLAMP));
+
+      p.grid = AU_TRY(create_draw_pipeline(device, layouts.grid, grid, false, BlendMode::Opaque));
+      p.clusters = AU_TRY(create_draw_pipeline(device, layouts.list, clusters, false));
+      p.beziers = AU_TRY(create_draw_pipeline(device, layouts.visible_list, beziers, true));
+      p.primitives = AU_TRY(create_draw_pipeline(device, layouts.visible_list, primitives, true));
+      p.cards = AU_TRY(create_draw_pipeline(device, layouts.visible_list, cards, true));
+      p.markers = AU_TRY(create_draw_pipeline(device, layouts.visible_list, markers, true));
+      p.text = AU_TRY(create_draw_pipeline(device, layouts.text, text, true));
+      p.overlay_wire = AU_TRY(create_draw_pipeline(device, layouts.overlay_wire, overlay_wire, false));
+      p.overlay_primitives = AU_TRY(create_draw_pipeline(device, layouts.list, overlay_primitives, false));
+      return p;
+    }
+
+    // -----------------------------------------------------------------------------
+    // Layouts, tables and buffers
+    // -----------------------------------------------------------------------------
+
+    constexpr ShaderStage DRAWING = ShaderStage::Vertex | ShaderStage::Fragment;
+
+    constexpr auto uniform_entry(u32 binding, ShaderStage stages) -> BindingLayoutEntry
+    {
+      return {.binding = binding, .stages = stages, .type = BindingType::UniformBuffer};
+    }
+
+    constexpr auto storage_entry(u32 binding, ShaderStage stages, bool is_read_only) -> BindingLayoutEntry
+    {
+      return {.binding = binding, .stages = stages, .type = BindingType::StorageBuffer, .is_read_only = is_read_only};
+    }
+
+    auto create_layouts(iaghi::Device &device) -> Result<Layouts>
+    {
+      constexpr ShaderStage COMPUTE = ShaderStage::Compute;
+      constexpr ShaderStage VERTEX = ShaderStage::Vertex;
+
+      const BindingLayoutEntry cull[] = {
+          uniform_entry(0, COMPUTE),
+          // The cards, beziers and primitives,
+          storage_entry(1, COMPUTE, true),
+          storage_entry(2, COMPUTE, true),
+          storage_entry(3, COMPUTE, true),
+          // which of them and of the markers are visible,
+          storage_entry(4, COMPUTE, false),
+          storage_entry(5, COMPUTE, false),
+          storage_entry(6, COMPUTE, false),
+          storage_entry(7, COMPUTE, false),
+          // and how many.
+          storage_entry(8, COMPUTE, false),
+      };
+      const BindingLayoutEntry grid[] = {uniform_entry(0, DRAWING)};
+      const BindingLayoutEntry list[] = {uniform_entry(0, DRAWING), storage_entry(1, VERTEX, true)};
+      const BindingLayoutEntry visible_list[] = {uniform_entry(0, DRAWING), storage_entry(1, VERTEX, true),
+                                                 storage_entry(2, VERTEX, true)};
+      const BindingLayoutEntry text[] = {
+          uniform_entry(0, DRAWING),
+          storage_entry(1, VERTEX, true),
+          {.binding = 2, .stages = ShaderStage::Fragment, .type = BindingType::SampledImage},
+          {.binding = 3, .stages = ShaderStage::Fragment, .type = BindingType::Sampler},
+      };
+      const BindingLayoutEntry overlay_wire[] = {uniform_entry(0, DRAWING), uniform_entry(1, DRAWING)};
+
+      Layouts layouts;
+      layouts.cull = AU_TRY(device.create_binding_layout(cull));
+      layouts.grid = AU_TRY(device.create_binding_layout(grid));
+      layouts.list = AU_TRY(device.create_binding_layout(list));
+      layouts.visible_list = AU_TRY(device.create_binding_layout(visible_list));
+      layouts.text = AU_TRY(device.create_binding_layout(text));
+      layouts.overlay_wire = AU_TRY(device.create_binding_layout(overlay_wire));
+      return layouts;
+    }
+
+    auto create_tables(iaghi::Device &device, const Layouts &layouts) -> Result<Tables>
+    {
+      // The camera has a copy for each frame, and every table has the camera.
+      constexpr iaghi::DescriptorTableOptions OPTIONS{.is_frame_bound = true};
+      Tables tables;
+      tables.cull = AU_TRY(device.create_descriptor_table(layouts.cull, OPTIONS));
+      tables.grid = AU_TRY(device.create_descriptor_table(layouts.grid, OPTIONS));
+      tables.clusters = AU_TRY(device.create_descriptor_table(layouts.list, OPTIONS));
+      tables.overlay_primitives = AU_TRY(device.create_descriptor_table(layouts.list, OPTIONS));
+      tables.beziers = AU_TRY(device.create_descriptor_table(layouts.visible_list, OPTIONS));
+      tables.cards = AU_TRY(device.create_descriptor_table(layouts.visible_list, OPTIONS));
+      tables.markers = AU_TRY(device.create_descriptor_table(layouts.visible_list, OPTIONS));
+      tables.primitives = AU_TRY(device.create_descriptor_table(layouts.visible_list, OPTIONS));
+      tables.text = AU_TRY(device.create_descriptor_table(layouts.text, OPTIONS));
+      tables.overlay_wire = AU_TRY(device.create_descriptor_table(layouts.overlay_wire, OPTIONS));
+      return tables;
+    }
+
+    auto create_visible_list(iaghi::Device &device, u32 count, StringView name) -> Result<iaghi::Buffer>
+    {
+      return device.create_buffer({
+          .size = static_cast<u64>(count) * sizeof(u32),
+          .usage = BufferUsage::StaticStorage,
+          .name = name,
+      });
+    }
+
+    // For what is new in each picture.
+    auto create_frame_buffer(iaghi::Device &device, u64 size, BufferUsage usage, StringView name)
+        -> Result<iaghi::Buffer>
+    {
+      return device.create_buffer({.size = size, .usage = usage, .is_cpu_visible = true, .name = name});
+    }
+
+    auto create_buffers(iaghi::Device &device) -> Result<Buffers>
+    {
+      Buffers buffers;
+      buffers.camera =
+          AU_TRY(create_frame_buffer(device, sizeof(CameraData), BufferUsage::FrameBoundUniform, "camera"));
+      buffers.overlay_wire = AU_TRY(
+          create_frame_buffer(device, sizeof(OverlayWireData), BufferUsage::FrameBoundUniform, "overlay wire"));
+      buffers.clusters =
+          AU_TRY(create_frame_buffer(device, static_cast<u64>(Canvas2D::MAX_CLUSTER_COUNT) * sizeof(Cluster2D),
+                                     BufferUsage::FrameBoundStorage, "clusters"));
+      buffers.patches = AU_TRY(create_frame_buffer(device, Canvas2D::MAX_PATCH_SIZE * device.frame_count(),
+                                                   BufferUsage::TransferSrc, "patches"));
+      buffers.draws = AU_TRY(device.create_buffer({
+          .size = static_cast<u64>(4) * DRAW_SIZE,
+          .usage = BufferUsage::StaticStorage | BufferUsage::Indirect,
+          .name = "draws",
+      }));
+      buffers.visible_cards = AU_TRY(create_visible_list(device, Canvas2D::MAX_VISIBLE_CARD_COUNT, "visible cards"));
+      buffers.visible_markers =
+          AU_TRY(create_visible_list(device, Canvas2D::MAX_VISIBLE_MARKER_COUNT, "visible markers"));
+      buffers.visible_beziers =
+          AU_TRY(create_visible_list(device, Canvas2D::MAX_VISIBLE_BEZIER_COUNT, "visible beziers"));
+      buffers.visible_primitives =
+          AU_TRY(create_visible_list(device, Canvas2D::MAX_VISIBLE_PRIMITIVE_COUNT, "visible primitives"));
+      return buffers;
+    }
   } // namespace
 
-  auto Canvas2D::init_async(const Canvas2DInitInfo &info) -> void
+  // -----------------------------------------------------------------------------
+  // State
+  // -----------------------------------------------------------------------------
+
+  // The device frees everything that is made here.
+  struct Canvas2D::State
   {
-    m_fb_w = std::max(1u, info.framebuffer_width);
-    m_fb_h = std::max(1u, info.framebuffer_height);
-    m_status = 0;
-    m_owns_device = true;
-    m_last_error.destroy();
+    inline explicit State(iaghi::Device device) : device(std::move(device))
+    {
+    }
 
-    const ghi::InitInfo init_info{
-        .app_name = info.app_name ? info.app_name : "IAVisCanvas2D",
-        .validation_enabled = static_cast<u8>(info.validation_enabled ? 1u : 0u),
-        .surface_width = m_fb_w,
-        .surface_height = m_fb_h,
-        .surface_creation_callback = info.surface_callback,
-        .surface_creation_callback_user_data = info.surface_user_data,
-    };
+    [[nodiscard]] static auto create(iaghi::Device device) -> Result<State>;
 
-    ghi::create_device_async(init_info, [this](Result<ghi::Device> dev_res) {
-      if (!dev_res)
-      {
-        m_status = -1;
-        m_last_error = dev_res.error().describe();
-        return;
-      }
+    // Fills what stays the same in the tables.
+    [[nodiscard]] auto fill_tables() -> Result<void>;
+    // Fills the places of the lists, which are other buffers after they have grown.
+    [[nodiscard]] auto show_lists() -> Result<void>;
+    [[nodiscard]] auto add_atlas() -> Result<void>;
 
-      const ghi::Device dev = dev_res.unwrap();
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-      if (auto ures = ghi::utils::initialize(dev); !ures)
-      {
-        m_status = -1;
-        m_last_error = ures.error().describe();
-        ghi::destroy_device(dev);
-        return;
-      }
-      m_owns_ghi_utils = true;
-#endif
+    template<typename T> [[nodiscard]] auto send_all(StoredList &list, Span<const T> items, u32 spare, StringView name)
+        -> Result<void>;
+    [[nodiscard]] auto send_scene(const Canvas2DSceneData &scene) -> Result<void>;
+    [[nodiscard]] auto needs_all(const Canvas2DSceneData &scene) const -> bool;
 
-      auto setup_res = setup_resources(dev);
-      if (!setup_res)
-      {
-        m_status = -1;
-        m_last_error = setup_res.error().describe();
-        return;
-      }
+    // Makes room in a list that is new in each picture, up to `most`.
+    template<typename T>
+    [[nodiscard]] auto grow(StoredList &list, usize count, u32 least, u32 most, iaghi::DescriptorTable table,
+                            StringView name) -> Result<void>;
 
-      m_status = 1;
-    });
+    template<typename T>
+    [[nodiscard]] auto write_patches(const StoredList &list, Span<const T> items, const Vec<u32> &changed, u64 &offset)
+        -> Result<void>;
+    auto cull(iaghi::Frame &frame, const CameraData &camera) const -> void;
+    auto draw_lists(iaghi::Frame &frame, const CameraData &camera, LodLevel lod, u32 cluster_count,
+                    u32 glyph_count) const -> void;
+
+    iaghi::Device device;
+    Pipelines pipelines{};
+    Tables tables{};
+    Buffers buffers{};
+
+    StoredList cards{};
+    StoredList markers{};
+    StoredList beziers{};
+    StoredList primitives{};
+    StoredList glyphs{};
+    StoredList overlay_primitives{};
+
+    // The number of the scene that is on the GPU.
+    Option<u64> generation{};
+    // Kept for its memory.
+    Vec<PendingCopy> copies{};
+  };
+
+  auto Canvas2D::State::create(iaghi::Device device) -> Result<State>
+  {
+    State state(std::move(device));
+    const Layouts layouts = AU_TRY(create_layouts(state.device));
+    state.pipelines = AU_TRY(create_pipelines(state.device, layouts));
+    state.tables = AU_TRY(create_tables(state.device, layouts));
+    state.buffers = AU_TRY(create_buffers(state.device));
+    AU_TRY_DISCARD(state.fill_tables());
+    AU_TRY_DISCARD(state.add_atlas());
+    AU_TRY_DISCARD(state.grow<GlyphQuad>(state.glyphs, 1, 65536, MAX_GLYPH_COUNT, state.tables.text, "glyphs"));
+    AU_TRY_DISCARD(state.grow<Primitive2D>(state.overlay_primitives, 1, 256, MAX_OVERLAY_PRIMITIVE_COUNT,
+                                           state.tables.overlay_primitives, "overlay primitives"));
+    return state;
   }
 
-  auto Canvas2D::init_sync(const Canvas2DInitInfo &info) -> Result<void>
+  auto Canvas2D::State::fill_tables() -> Result<void>
   {
-    m_fb_w = std::max(1u, info.framebuffer_width);
-    m_fb_h = std::max(1u, info.framebuffer_height);
-    m_status = 0;
-    m_owns_device = true;
-    m_last_error.destroy();
-
-    const ghi::InitInfo init_info{
-        .app_name = info.app_name ? info.app_name : "IAVisCanvas2D",
-        .validation_enabled = static_cast<u8>(info.validation_enabled ? 1u : 0u),
-        .surface_width = m_fb_w,
-        .surface_height = m_fb_h,
-        .surface_creation_callback = info.surface_callback,
-        .surface_creation_callback_user_data = info.surface_user_data,
+    const DescriptorUpdate camera[] = {{.binding = 0, .buffer = buffers.camera}};
+    const iaghi::DescriptorTable all[] = {
+        tables.cull,  tables.grid,    tables.clusters,   tables.overlay_primitives, tables.beziers,
+        tables.cards, tables.markers, tables.primitives, tables.text,               tables.overlay_wire,
     };
+    for (const iaghi::DescriptorTable table : all)
+      AU_TRY_DISCARD(device.update_descriptor_table(table, camera));
 
-    auto dev_res = ghi::create_device(init_info);
-    if (!dev_res)
-    {
-      m_status = -1;
-      m_last_error = dev_res.error().describe();
-      return fail(dev_res.error());
-    }
-    const ghi::Device dev = dev_res.unwrap();
+    const DescriptorUpdate visible[] = {
+        {.binding = 4, .buffer = buffers.visible_cards},   {.binding = 5, .buffer = buffers.visible_markers},
+        {.binding = 6, .buffer = buffers.visible_beziers}, {.binding = 7, .buffer = buffers.visible_primitives},
+        {.binding = 8, .buffer = buffers.draws},
+    };
+    AU_TRY_DISCARD(device.update_descriptor_table(tables.cull, visible));
+    const DescriptorUpdate clusters[] = {{.binding = 1, .buffer = buffers.clusters}};
+    AU_TRY_DISCARD(device.update_descriptor_table(tables.clusters, clusters));
+    const DescriptorUpdate wire[] = {{.binding = 1, .buffer = buffers.overlay_wire}};
+    return device.update_descriptor_table(tables.overlay_wire, wire);
+  }
 
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-    if (auto ures = ghi::utils::initialize(dev); !ures)
-    {
-      m_status = -1;
-      m_last_error = ures.error().describe();
-      ghi::destroy_device(dev);
-      return fail(ures.error());
-    }
-    m_owns_ghi_utils = true;
-#endif
+  // The letters, as distances to their edges.
+  auto Canvas2D::State::add_atlas() -> Result<void>
+  {
+    const SdfAtlasInfo atlas = default_sdf_atlas();
+    const auto image = AU_TRY(device.create_image({
+        .width = atlas.width,
+        .height = atlas.height,
+        .format = iaghi::Format::R8Unorm,
+        .name = "letters",
+    }));
+    AU_TRY_DISCARD(device.upload_image(image, atlas.pixels));
+    const auto sampler = AU_TRY(device.create_sampler({.is_repeating = false, .name = "letters"}));
+    const DescriptorUpdate updates[] = {{.binding = 2, .image = image}, {.binding = 3, .sampler = sampler}};
+    return device.update_descriptor_table(tables.text, updates);
+  }
 
-    auto setup_res = setup_resources(dev);
-    if (!setup_res)
-    {
-      m_status = -1;
-      m_last_error = setup_res.error().describe();
-      return setup_res;
-    }
+  // -----------------------------------------------------------------------------
+  // Sending the scene
+  // -----------------------------------------------------------------------------
 
-    m_status = 1;
+  template<typename T>
+  auto Canvas2D::State::send_all(StoredList &list, Span<const T> items, u32 spare, StringView name) -> Result<void>
+  {
+    const u32 capacity = capacity_for(items.size(), spare);
+    const auto buffer = AU_TRY(device.create_buffer({
+        .size = static_cast<u64>(capacity) * sizeof(T),
+        .usage = BufferUsage::StaticStorage | BufferUsage::TransferDst,
+        .data = iaghi::bytes_of(items),
+        .name = name,
+    }));
+    device.destroy_buffer(list.buffer);
+    list = {.buffer = buffer, .capacity = capacity};
     return {};
   }
 
-  auto Canvas2D::init_with_device(ghi::Device device, u32 fb_w, u32 fb_h) -> Result<void>
+  auto Canvas2D::State::send_scene(const Canvas2DSceneData &scene) -> Result<void>
   {
-    m_fb_w = std::max(1u, fb_w);
-    m_fb_h = std::max(1u, fb_h);
-    m_owns_device = false;
-    m_owns_ghi_utils = false;
-    m_last_error.destroy();
-
-    auto setup_res = setup_resources(device);
-    if (!setup_res)
-    {
-      m_status = -1;
-      m_last_error = setup_res.error().describe();
-      return setup_res;
-    }
-
-    m_status = 1;
+    // If something fails, all is sent again the next time.
+    generation = nullopt;
+    AU_TRY_DISCARD(send_all(cards, scene.cards, 256, "cards"));
+    AU_TRY_DISCARD(send_all(markers, scene.markers, 1024, "markers"));
+    AU_TRY_DISCARD(send_all(beziers, scene.beziers, 512, "beziers"));
+    AU_TRY_DISCARD(send_all(primitives, scene.primitives, scene.primitives.empty() ? 2 : 256, "primitives"));
+    AU_TRY_DISCARD(show_lists());
+    generation = scene.generation;
     return {};
   }
 
-  auto Canvas2D::setup_resources(ghi::Device device) -> Result<void>
+  auto Canvas2D::State::show_lists() -> Result<void>
   {
-    m_device = device;
-    m_glyph_capacity = INITIAL_GLYPH_CAPACITY;
-    m_overlay_prim_capacity = INITIAL_OVERLAY_PRIM_CAPACITY;
-    m_cards_cap = 0;
-    m_markers_cap = 0;
-    m_beziers_cap = 0;
-    m_prims_cap = 0;
-
-    const u64 frame_count = std::max(1u, ghi::get_swapchain_image_count(device));
-
-    // 1. Create uniform, overlay, staging, indirect, visibility, and dummy scene buffers
-    const ghi::BufferDesc buffer_descs[] = {
-        {
-            .size_bytes = sizeof(CameraUniformsGpu),
-            .usage = ghi::EBufferUsage::FrameBoundUniform,
-            .cpu_visible = true,
-            .debug_name = "iavis_c2d_camera",
-        },
-        {
-            .size_bytes = sizeof(OverlayWireUniformsGpu),
-            .usage = ghi::EBufferUsage::FrameBoundUniform,
-            .cpu_visible = true,
-            .debug_name = "iavis_c2d_overlay_wire",
-        },
-        {
-            // One PATCH_STAGING_BYTES slice per frame in flight, so the CPU never overwrites a slice
-            // that a submitted frame is still copying from.
-            .size_bytes = PATCH_STAGING_BYTES * frame_count,
-            .usage = ghi::EBufferUsage::TransferSrc,
-            .cpu_visible = true,
-            .debug_name = "iavis_c2d_patch_staging",
-        },
-        {
-            .size_bytes = 16u * sizeof(u32),
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::Indirect,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_indirect",
-        },
-        {
-            .size_bytes = static_cast<u64>(MAX_GPU_VIS_CARDS) * sizeof(u32),
-            .usage = ghi::EBufferUsage::StaticStorage,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_vis_cards",
-        },
-        {
-            .size_bytes = static_cast<u64>(MAX_GPU_VIS_MARKERS) * sizeof(u32),
-            .usage = ghi::EBufferUsage::StaticStorage,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_vis_markers",
-        },
-        {
-            .size_bytes = static_cast<u64>(MAX_GPU_VIS_BEZIERS) * sizeof(u32),
-            .usage = ghi::EBufferUsage::StaticStorage,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_vis_beziers",
-        },
-        {
-            .size_bytes = static_cast<u64>(MAX_GPU_VIS_PRIMS) * sizeof(u32),
-            .usage = ghi::EBufferUsage::StaticStorage,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_vis_prims",
-        },
-        {
-            .size_bytes = static_cast<u64>(MAX_CLUSTERS) * sizeof(Cluster2D),
-            .usage = ghi::EBufferUsage::FrameBoundStorage,
-            .cpu_visible = true,
-            .debug_name = "iavis_c2d_clusters",
-        },
-        {
-            .size_bytes = static_cast<u64>(m_glyph_capacity) * sizeof(GlyphQuad),
-            .usage = ghi::EBufferUsage::FrameBoundStorage,
-            .cpu_visible = true,
-            .debug_name = "iavis_c2d_glyphs",
-        },
-        {
-            .size_bytes = static_cast<u64>(m_overlay_prim_capacity) * sizeof(Primitive2D),
-            .usage = ghi::EBufferUsage::FrameBoundStorage,
-            .cpu_visible = true,
-            .debug_name = "iavis_c2d_overlay_prims",
-        },
-        {
-            .size_bytes = 64u,
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_cards_dummy",
-        },
-        {
-            .size_bytes = 64u,
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_markers_dummy",
-        },
-        {
-            .size_bytes = 64u,
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_beziers_dummy",
-        },
-        {
-            .size_bytes = 64u,
-            .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
-            .cpu_visible = false,
-            .debug_name = "iavis_c2d_prims_dummy",
-        },
+    // The last pictures may still use the tables.
+    device.wait_idle();
+    const DescriptorUpdate culled[] = {
+        {.binding = 1, .buffer = cards.buffer},
+        {.binding = 2, .buffer = beziers.buffer},
+        {.binding = 3, .buffer = primitives.buffer},
     };
+    AU_TRY_DISCARD(device.update_descriptor_table(tables.cull, culled));
 
-    ghi::Buffer *const out_bufs[] = {
-        &m_camera_buf,      &m_overlay_wire_buf,  &m_patch_staging_buf, &m_indirect_buf,    &m_vis_cards_buf,
-        &m_vis_markers_buf, &m_vis_beziers_buf,   &m_vis_prims_buf,     &m_clusters_buf,    &m_glyphs_buf,
-        &m_overlay_prims_buf, &m_cards_buf,       &m_markers_buf,       &m_beziers_buf,     &m_prims_buf,
+    const auto show = [&](iaghi::DescriptorTable table, const StoredList &list, iaghi::Buffer visible) -> Result<void> {
+      const DescriptorUpdate updates[] = {{.binding = 1, .buffer = list.buffer}, {.binding = 2, .buffer = visible}};
+      return device.update_descriptor_table(table, updates);
     };
-    AU_TRY_DISCARD(
-        ghi::create_buffers(device, Span<const ghi::BufferDesc>(buffer_descs), Span<ghi::Buffer *const>(out_bufs)));
+    AU_TRY_DISCARD(show(tables.cards, cards, buffers.visible_cards));
+    AU_TRY_DISCARD(show(tables.markers, markers, buffers.visible_markers));
+    AU_TRY_DISCARD(show(tables.beziers, beziers, buffers.visible_beziers));
+    return show(tables.primitives, primitives, buffers.visible_primitives);
+  }
 
-    // 2. Upload SDF Font Atlas (R8Unorm 512x192) & create linear clamp sampler
+  auto Canvas2D::State::needs_all(const Canvas2DSceneData &scene) const -> bool
+  {
+    return !generation.has_value() || *generation != scene.generation || scene.cards.size() > cards.capacity ||
+           scene.markers.size() > markers.capacity || scene.beziers.size() > beziers.capacity ||
+           scene.primitives.size() > primitives.capacity;
+  }
+
+  template<typename T>
+  auto Canvas2D::State::grow(StoredList &list, usize count, u32 least, u32 most, iaghi::DescriptorTable table,
+                             StringView name) -> Result<void>
+  {
+    if (count <= list.capacity)
+      return {};
+    u32 capacity = std::max(list.capacity, least);
+    while (capacity < count && capacity < most)
+      capacity = std::min(capacity * 2, most);
+    if (capacity == list.capacity)
+      return {};
+
+    const auto buffer = AU_TRY(create_frame_buffer(device, static_cast<u64>(capacity) * sizeof(T),
+                                                   BufferUsage::FrameBoundStorage, name));
+    // The last pictures may still use the table.
+    device.wait_idle();
+    const DescriptorUpdate updates[] = {{.binding = 1, .buffer = buffer}};
+    if (auto shown = device.update_descriptor_table(table, updates); shown.is_err())
     {
-      const SdfAtlasInfo atlas = get_default_sdf_atlas();
-      const ghi::ImageDesc img_desc{
-          .width = atlas.width,
-          .height = atlas.height,
-          .depth = 1u,
-          .mip_levels = 1u,
-          .format = ghi::EFormat::R8Unorm,
-          .array_layers = 1u,
-          .type = ghi::ETextureType::_2D,
-          .usage = ghi::EImageUsage::Sampled | ghi::EImageUsage::TransferDst,
-          .debug_name = "iavis_c2d_sdf_atlas",
-      };
-      AU_TRY_DISCARD(ghi::create_images(device, ghi::span_from({img_desc}), ghi::span_from({&m_atlas_image})));
-      AU_TRY_DISCARD(
-          ghi::upload_image_data(device, ghi::span_from({m_atlas_image}), ghi::span_from({atlas.pixels}), false));
-
-      const ghi::SamplerDesc samp_desc{
-          .linear_filter = true,
-          .repeat_uv = false,
-          .debug_name = "iavis_c2d_sdf_sampler",
-      };
-      AU_TRY_DISCARD(ghi::create_samplers(device, ghi::span_from({samp_desc}), ghi::span_from({&m_atlas_sampler})));
+      device.destroy_buffer(buffer);
+      return fail(std::move(shown.unwrap_err()));
     }
-
-    // 3. Create Binding Layouts
-    const ghi::BindingLayoutEntry cull_entries[] = {
-        {.binding = 0, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::UniformBuffer},
-        {.binding = 1, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = true},
-        {.binding = 2, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = true},
-        {.binding = 3, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = true},
-        {.binding = 4, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = false},
-        {.binding = 5, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = false},
-        {.binding = 6, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = false},
-        {.binding = 7, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = false},
-        {.binding = 8, .count = 1, .visibility = ghi::EShaderStage::Compute, .type = ghi::EDescriptorType::StorageBuffer, .read_only = false},
-    };
-
-    const ghi::BindingLayoutEntry grid_entries[] = {
-        {.binding = 0, .count = 1, .visibility = ghi::EShaderStage::Vertex | ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::UniformBuffer},
-    };
-
-    const ghi::BindingLayoutEntry single_storage_entries[] = {
-        {.binding = 0, .count = 1, .visibility = ghi::EShaderStage::Vertex | ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::UniformBuffer},
-        {.binding = 1, .count = 1, .visibility = ghi::EShaderStage::Vertex, .type = ghi::EDescriptorType::StorageBuffer, .read_only = true},
-    };
-
-    const ghi::BindingLayoutEntry indexed_storage_entries[] = {
-        {.binding = 0, .count = 1, .visibility = ghi::EShaderStage::Vertex | ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::UniformBuffer},
-        {.binding = 1, .count = 1, .visibility = ghi::EShaderStage::Vertex, .type = ghi::EDescriptorType::StorageBuffer, .read_only = true},
-        {.binding = 2, .count = 1, .visibility = ghi::EShaderStage::Vertex, .type = ghi::EDescriptorType::StorageBuffer, .read_only = true},
-    };
-
-    const ghi::BindingLayoutEntry text_entries[] = {
-        {.binding = 0, .count = 1, .visibility = ghi::EShaderStage::Vertex | ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::UniformBuffer},
-        {.binding = 1, .count = 1, .visibility = ghi::EShaderStage::Vertex, .type = ghi::EDescriptorType::StorageBuffer, .read_only = true},
-        {.binding = 2, .count = 1, .visibility = ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::SampledImage},
-        {.binding = 3, .count = 1, .visibility = ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::Sampler},
-    };
-
-    const ghi::BindingLayoutEntry overlay_wire_entries[] = {
-        {.binding = 0, .count = 1, .visibility = ghi::EShaderStage::Vertex | ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::UniformBuffer},
-        {.binding = 1, .count = 1, .visibility = ghi::EShaderStage::Vertex | ghi::EShaderStage::Fragment, .type = ghi::EDescriptorType::UniformBuffer},
-    };
-
-    const Span<const ghi::BindingLayoutEntry> layout_sets[] = {
-        Span<const ghi::BindingLayoutEntry>(cull_entries),
-        Span<const ghi::BindingLayoutEntry>(grid_entries),
-        Span<const ghi::BindingLayoutEntry>(single_storage_entries),
-        Span<const ghi::BindingLayoutEntry>(indexed_storage_entries),
-        Span<const ghi::BindingLayoutEntry>(text_entries),
-        Span<const ghi::BindingLayoutEntry>(overlay_wire_entries),
-    };
-    ghi::BindingLayout *const out_layouts[] = {
-        &m_cull_layout,           &m_grid_layout, &m_single_storage_layout,
-        &m_indexed_storage_layout, &m_text_layout, &m_overlay_wire_layout,
-    };
-    AU_TRY_DISCARD(ghi::create_binding_layouts(device, Span<const Span<const ghi::BindingLayoutEntry>>(layout_sets),
-                                               Span<ghi::BindingLayout *const>(out_layouts)));
-
-    // 4. Create Descriptor Tables (frame-bound to match m_camera_buf)
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(device, true, m_cull_layout, ghi::span_from({&m_cull_table})));
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(device, true, m_grid_layout, ghi::span_from({&m_grid_table})));
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(device, true, m_single_storage_layout,
-                                                 ghi::span_from({&m_cluster_table, &m_overlay_prim_table})));
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(
-        device, true, m_indexed_storage_layout,
-        ghi::span_from({&m_bezier_table, &m_card_table, &m_marker_table, &m_prim_table})));
-    AU_TRY_DISCARD(ghi::create_descriptor_tables(device, true, m_text_layout, ghi::span_from({&m_text_table})));
-    AU_TRY_DISCARD(
-        ghi::create_descriptor_tables(device, true, m_overlay_wire_layout, ghi::span_from({&m_overlay_wire_table})));
-
-    // Static table bindings
-    const ghi::DescriptorUpdate static_updates[] = {
-        {.table = m_grid_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-
-        {.table = m_cluster_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_cluster_table, .binding = 1, .array_element = 0, .buffer = m_clusters_buf},
-
-        {.table = m_overlay_prim_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_overlay_prim_table, .binding = 1, .array_element = 0, .buffer = m_overlay_prims_buf},
-
-        {.table = m_text_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_text_table, .binding = 1, .array_element = 0, .buffer = m_glyphs_buf},
-        {.table = m_text_table, .binding = 2, .array_element = 0, .image = m_atlas_image},
-        {.table = m_text_table, .binding = 3, .array_element = 0, .sampler = m_atlas_sampler},
-
-        {.table = m_overlay_wire_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_overlay_wire_table, .binding = 1, .array_element = 0, .buffer = m_overlay_wire_buf},
-    };
-    ghi::update_descriptor_tables(device, Span<const ghi::DescriptorUpdate>(static_updates));
-    update_scene_descriptor_tables();
-
-    // 5. Create Compute & Graphics Pipelines (WGSL on WebGPU, GLSL 450 on Vulkan)
-#if defined(__EMSCRIPTEN__) || defined(IAVIS_BACKEND_WEBGPU)
-    {
-      const String cull_src = concat_sources(canvas2d_wgsl::COMMON_TYPES_WGSL, canvas2d_wgsl::CULL_COMPUTE_WGSL);
-      const StringView sv(cull_src.data(), cull_src.size());
-
-      auto make_compute = [&](const char *entry) -> Result<ghi::Pipeline> {
-        AU_TRY_VAR(cs, ghi::create_shader_from_wgsl(device, sv, ghi::EShaderStage::Compute, entry));
-        const ghi::ComputePipelineDesc cpd{
-            .compute_shader = cs,
-            .binding_layouts = Span<const ghi::BindingLayout>(&m_cull_layout, 1),
-            .push_constant_ranges = {},
-        };
-        auto pipe_res = ghi::create_compute_pipeline(device, cpd);
-        ghi::destroy_shaders(device, ghi::span_from({cs}));
-        return pipe_res;
-      };
-
-      m_reset_indirect_pipe = AU_TRY(make_compute("reset_indirect"));
-      m_cull_cards_pipe = AU_TRY(make_compute("cull_cards"));
-      m_cull_beziers_pipe = AU_TRY(make_compute("cull_beziers"));
-      m_cull_prims_pipe = AU_TRY(make_compute("cull_prims"));
-      m_clamp_indirect_pipe = AU_TRY(make_compute("clamp_indirect"));
-    }
-
-    m_grid_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::GRID_WGSL, "vs_grid", "fs_grid",
-                                                   m_grid_layout, ghi::EBlendMode::Opaque, false));
-    m_cluster_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::CLUSTER_WGSL, "vs_cluster", "fs_cluster",
-                                                      m_single_storage_layout, ghi::EBlendMode::Alpha, false));
-    m_bezier_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::BEZIER_WGSL, "vs_bezier", "fs_bezier",
-                                                     m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    m_prim_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::PRIMITIVE_WGSL, "vs_primitive",
-                                                   "fs_primitive", m_indexed_storage_layout, ghi::EBlendMode::Alpha,
-                                                   true));
-    m_card_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::CARD_WGSL, "vs_card", "fs_card",
-                                                   m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    m_marker_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::MARKER_WGSL, "vs_marker", "fs_marker",
-                                                     m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    m_text_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::TEXT_WGSL, "vs_text", "fs_text",
-                                                   m_text_layout, ghi::EBlendMode::Alpha, true));
-    m_overlay_wire_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::OVERLAY_WIRE_WGSL, "vs_overlay_wire", "fs_overlay_wire",
-                                      m_overlay_wire_layout, ghi::EBlendMode::Alpha, false));
-    m_overlay_prim_pipe = AU_TRY(create_graphics_stage_wgsl(device, canvas2d_wgsl::OVERLAY_PRIMITIVE_WGSL, "vs_overlay_primitive",
-                                      "fs_overlay_primitive", m_single_storage_layout, ghi::EBlendMode::Alpha, false));
-#else
-    m_reset_indirect_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_RESET_INDIRECT_GLSL, m_cull_layout));
-    m_cull_cards_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_CARDS_GLSL, m_cull_layout));
-    m_cull_beziers_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_BEZIERS_GLSL, m_cull_layout));
-    m_cull_prims_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CULL_PRIMS_GLSL, m_cull_layout));
-    m_clamp_indirect_pipe = AU_TRY(create_compute_stage_glsl(device, canvas2d_glsl::CS_CLAMP_INDIRECT_GLSL, m_cull_layout));
-
-    m_grid_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_GRID_GLSL, canvas2d_glsl::FS_GRID_GLSL,
-                                                   m_grid_layout, ghi::EBlendMode::Opaque, false));
-    m_cluster_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_CLUSTER_GLSL,
-                                                      canvas2d_glsl::FS_CLUSTER_GLSL, m_single_storage_layout,
-                                                      ghi::EBlendMode::Alpha, false));
-    m_bezier_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_BEZIER_GLSL,
-                                                     canvas2d_glsl::FS_BEZIER_GLSL, m_indexed_storage_layout,
-                                                     ghi::EBlendMode::Alpha, true));
-    m_prim_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_PRIMITIVE_GLSL,
-                                                   canvas2d_glsl::FS_PRIMITIVE_GLSL, m_indexed_storage_layout,
-                                                   ghi::EBlendMode::Alpha, true));
-    m_card_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_CARD_GLSL, canvas2d_glsl::FS_CARD_GLSL,
-                                                   m_indexed_storage_layout, ghi::EBlendMode::Alpha, true));
-    m_marker_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_MARKER_GLSL,
-                                                     canvas2d_glsl::FS_MARKER_GLSL, m_indexed_storage_layout,
-                                                     ghi::EBlendMode::Alpha, true));
-    m_text_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_TEXT_GLSL, canvas2d_glsl::FS_TEXT_GLSL,
-                                                   m_text_layout, ghi::EBlendMode::Alpha, true));
-    m_overlay_wire_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_OVERLAY_WIRE_GLSL, canvas2d_glsl::FS_OVERLAY_WIRE_GLSL,
-                                      m_overlay_wire_layout, ghi::EBlendMode::Alpha, false));
-    m_overlay_prim_pipe = AU_TRY(create_graphics_stage_glsl(device, canvas2d_glsl::VS_OVERLAY_PRIMITIVE_GLSL,
-                                      canvas2d_glsl::FS_PRIMITIVE_GLSL, m_single_storage_layout,
-                                      ghi::EBlendMode::Alpha, false));
-#endif
-
+    device.destroy_buffer(list.buffer);
+    list = {.buffer = buffer, .capacity = capacity};
     return {};
   }
 
-  auto Canvas2D::update_scene_descriptor_tables() -> void
+  // Puts the records that have changed into the patches, and notes where they go from there.
+  template<typename T>
+  auto Canvas2D::State::write_patches(const StoredList &list, Span<const T> items, const Vec<u32> &changed, u64 &offset)
+      -> Result<void>
   {
-    if (!m_device)
+    for (const u32 index : changed)
+    {
+      if (index >= items.size())
+        continue;
+      AU_TRY_DISCARD(device.write_buffer(buffers.patches, iaghi::bytes_of(items[index]), offset));
+      copies.push_back({
+          .destination = list.buffer,
+          .source_offset = offset,
+          .destination_offset = static_cast<u64>(index) * sizeof(T),
+          .size = sizeof(T),
+      });
+      offset += sizeof(T);
+    }
+    return {};
+  }
+
+  // -----------------------------------------------------------------------------
+  // Drawing
+  // -----------------------------------------------------------------------------
+
+  auto Canvas2D::State::cull(iaghi::Frame &frame, const CameraData &camera) const -> void
+  {
+    using enum iaghi::ResourceState;
+    const auto run = [&](iaghi::Pipeline pipeline, u32 group_count) {
+      frame.bind_pipeline(pipeline);
+      frame.bind_descriptor_table(0, tables.cull);
+      frame.dispatch(group_count);
+    };
+    const auto run_for = [&](iaghi::Pipeline pipeline, u32 count) {
+      if (count > 0)
+        run(pipeline, (count + GROUP_SIZE - 1) / GROUP_SIZE);
+    };
+    const iaghi::BufferBarrier between[] = {{.buffer = buffers.draws, .before = GeneralWrite, .after = GeneralWrite}};
+
+    run(pipelines.reset_draws, 1);
+    frame.barrier(between);
+    run_for(pipelines.cull_cards, camera.card_count);
+    run_for(pipelines.cull_beziers, camera.bezier_count);
+    run_for(pipelines.cull_primitives, camera.prim_count);
+    frame.barrier(between);
+    run(pipelines.clamp_draws, 1);
+
+    const iaghi::BufferBarrier after[] = {
+        {.buffer = buffers.draws},           {.buffer = buffers.visible_cards},      {.buffer = buffers.visible_markers},
+        {.buffer = buffers.visible_beziers}, {.buffer = buffers.visible_primitives},
+    };
+    frame.barrier(after);
+  }
+
+  auto Canvas2D::State::draw_lists(iaghi::Frame &frame, const CameraData &camera, LodLevel lod, u32 cluster_count,
+                                   u32 glyph_count) const -> void
+  {
+    const auto use = [&](iaghi::Pipeline pipeline, iaghi::DescriptorTable table) {
+      frame.bind_pipeline(pipeline);
+      frame.bind_descriptor_table(0, table);
+    };
+    const auto draw_visible = [&](iaghi::Pipeline pipeline, iaghi::DescriptorTable table, u64 offset) {
+      use(pipeline, table);
+      frame.draw_indirect(buffers.draws, offset, 1, DRAW_SIZE);
+    };
+
+    if (lod == LodLevel::Clusters)
+    {
+      if (cluster_count > 0)
+      {
+        use(pipelines.clusters, tables.clusters);
+        frame.draw(6, cluster_count);
+      }
       return;
-
-    const ghi::DescriptorUpdate updates[] = {
-        // Compute cull table
-        {.table = m_cull_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_cull_table, .binding = 1, .array_element = 0, .buffer = m_cards_buf},
-        {.table = m_cull_table, .binding = 2, .array_element = 0, .buffer = m_beziers_buf},
-        {.table = m_cull_table, .binding = 3, .array_element = 0, .buffer = m_prims_buf},
-        {.table = m_cull_table, .binding = 4, .array_element = 0, .buffer = m_vis_cards_buf},
-        {.table = m_cull_table, .binding = 5, .array_element = 0, .buffer = m_vis_markers_buf},
-        {.table = m_cull_table, .binding = 6, .array_element = 0, .buffer = m_vis_beziers_buf},
-        {.table = m_cull_table, .binding = 7, .array_element = 0, .buffer = m_vis_prims_buf},
-        {.table = m_cull_table, .binding = 8, .array_element = 0, .buffer = m_indirect_buf},
-
-        // Bezier draw table
-        {.table = m_bezier_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_bezier_table, .binding = 1, .array_element = 0, .buffer = m_beziers_buf},
-        {.table = m_bezier_table, .binding = 2, .array_element = 0, .buffer = m_vis_beziers_buf},
-
-        // Card draw table
-        {.table = m_card_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_card_table, .binding = 1, .array_element = 0, .buffer = m_cards_buf},
-        {.table = m_card_table, .binding = 2, .array_element = 0, .buffer = m_vis_cards_buf},
-
-        // Marker draw table
-        {.table = m_marker_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_marker_table, .binding = 1, .array_element = 0, .buffer = m_markers_buf},
-        {.table = m_marker_table, .binding = 2, .array_element = 0, .buffer = m_vis_markers_buf},
-
-        // Retained primitive draw table
-        {.table = m_prim_table, .binding = 0, .array_element = 0, .buffer = m_camera_buf},
-        {.table = m_prim_table, .binding = 1, .array_element = 0, .buffer = m_prims_buf},
-        {.table = m_prim_table, .binding = 2, .array_element = 0, .buffer = m_vis_prims_buf},
-    };
-    ghi::update_descriptor_tables(m_device, Span<const ghi::DescriptorUpdate>(updates));
+    }
+    if (camera.bezier_count > 0)
+      draw_visible(pipelines.beziers, tables.beziers, BEZIER_DRAW);
+    if (camera.prim_count > 0)
+      draw_visible(pipelines.primitives, tables.primitives, PRIMITIVE_DRAW);
+    if (camera.card_count > 0)
+      draw_visible(pipelines.cards, tables.cards, CARD_DRAW);
+    if (lod != LodLevel::Full)
+      return;
+    if (camera.card_count > 0)
+      draw_visible(pipelines.markers, tables.markers, MARKER_DRAW);
+    if (glyph_count > 0)
+    {
+      use(pipelines.text, tables.text);
+      frame.draw(6, glyph_count);
+    }
   }
 
-  auto Canvas2D::upload_static_storage_buffer(ghi::Buffer &target, const void *data, usize used_bytes,
-                                              usize alloc_bytes, const char *debug_name) -> Result<void>
+  namespace
   {
-    if (target)
+    auto camera_data_of(const Canvas2DSceneData &scene, const Canvas2DFrameParams &params, bool output_is_srgb)
+        -> CameraData
     {
-      // Submitted frames may still read the old buffer and its descriptor sets.
-      ghi::wait_idle(m_device);
-      ghi::destroy_buffers(m_device, ghi::span_from({target}));
-      target = nullptr;
+      const Camera2D &camera = params.camera;
+      const Aabb2D seen = camera.visible_bounds(24.0f);
+      return {
+          .origin_x = static_cast<f32>(camera.origin_x),
+          .origin_y = static_cast<f32>(camera.origin_y),
+          .zoom = camera.zoom,
+          .viewport_w = camera.viewport_w,
+          .viewport_h = camera.viewport_h,
+          .dpr = camera.dpr,
+          .lod_level = static_cast<u32>(params.lod),
+          .card_count = static_cast<u32>(scene.cards.size()),
+          .bezier_count = static_cast<u32>(scene.beziers.size()),
+          .selected_card = params.selected_card,
+          .hovered_card = params.hovered_card,
+          .max_vis_cards = Canvas2D::MAX_VISIBLE_CARD_COUNT,
+          .max_vis_markers = Canvas2D::MAX_VISIBLE_MARKER_COUNT,
+          .max_vis_beziers = Canvas2D::MAX_VISIBLE_BEZIER_COUNT,
+          .frustum_min_x = seen.min_x,
+          .frustum_min_y = seen.min_y,
+          .frustum_max_x = seen.max_x,
+          .frustum_max_y = seen.max_y,
+          .time_sec = params.time_in_seconds,
+          .sdf_px_range = default_sdf_atlas().px_range,
+          .selected_bezier = params.selected_bezier,
+          .hovered_marker = params.hovered_marker,
+          .snap_marker = params.snap_marker,
+          .dragging_card = params.dragged_card,
+          .prim_count = static_cast<u32>(scene.primitives.size()),
+          .max_vis_prims = Canvas2D::MAX_VISIBLE_PRIMITIVE_COUNT,
+          .output_is_srgb = output_is_srgb ? 1u : 0u,
+      };
     }
 
-    const u64 final_alloc = std::max<u64>(64u, (static_cast<u64>(alloc_bytes) + 15u) & ~15ULL);
-    const ghi::BufferDesc dst_desc{
-        .size_bytes = final_alloc,
-        .usage = ghi::EBufferUsage::StaticStorage | ghi::EBufferUsage::TransferDst,
-        .cpu_visible = false,
-        .debug_name = debug_name,
-    };
-    AU_TRY_DISCARD(ghi::create_buffers(m_device, ghi::span_from({dst_desc}), ghi::span_from({&target})));
-
-    if (!data || used_bytes == 0)
-      return {};
-
-    const u64 copy_bytes = (static_cast<u64>(used_bytes) + 15u) & ~15ULL;
-    ghi::Buffer staging{nullptr};
-    const ghi::BufferDesc stg_desc{
-        .size_bytes = copy_bytes,
-        .usage = ghi::EBufferUsage::TransferSrc,
-        .cpu_visible = true,
-        .debug_name = "iavis_c2d_staging",
-    };
-    AU_TRY_DISCARD(ghi::create_buffers(m_device, ghi::span_from({stg_desc}), ghi::span_from({&staging})));
-
-    if (void *mapped = ghi::map_buffer(m_device, staging))
+    auto wire_data_of(const Option<OverlayWire2D> &wire) -> OverlayWireData
     {
-      // SAFETY: staging was allocated with copy_bytes >= used_bytes.
-      std::memcpy(mapped, data, used_bytes);
-      ghi::unmap_buffer(m_device, staging);
+      if (!wire.has_value())
+        return {};
+      return {
+          .x0 = wire->x0,
+          .y0 = wire->y0,
+          .x1 = wire->x1,
+          .y1 = wire->y1,
+          .rgba = wire->rgba,
+          .is_snapped = wire->is_snapped ? 1u : 0u,
+          .is_active = 1,
+      };
     }
 
-    auto copy_res = ghi::execute_single_time_commands(
-        m_device, [&](ghi::CommandBuffer cmd) { ghi::cmd_copy_buffer(cmd, staging, target, copy_bytes, 0, 0); });
-    ghi::destroy_buffers(m_device, ghi::span_from({staging}));
-    return copy_res;
-  }
-
-  auto Canvas2D::ensure_glyph_buffer_capacity(u32 required_glyphs) -> Result<void>
-  {
-    if (required_glyphs <= m_glyph_capacity)
-      return {};
-
-    u32 new_cap = std::max(m_glyph_capacity, INITIAL_GLYPH_CAPACITY);
-    while (new_cap < required_glyphs && new_cap < MAX_VISIBLE_GLYPHS)
-      new_cap = std::min(new_cap * 2u, MAX_VISIBLE_GLYPHS);
-
-    if (m_glyphs_buf)
+    // The background is a color for the screen, and an sRGB image takes linear ones.
+    auto background_of(const Canvas2DFrameParams &params, bool output_is_srgb) -> iaghi::ColorAttachment
     {
-      // Submitted frames may still read the old buffer and its descriptor sets.
-      ghi::wait_idle(m_device);
-      ghi::destroy_buffers(m_device, ghi::span_from({m_glyphs_buf}));
-      m_glyphs_buf = nullptr;
+      iaghi::ColorAttachment screen;
+      for (usize i = 0; i < 4; ++i)
+      {
+        const bool is_converted = output_is_srgb && i < 3;
+        screen.clear_color[i] = is_converted ? srgb_to_linear(params.background[i]) : params.background[i];
+      }
+      return screen;
     }
+  } // namespace
 
-    const ghi::BufferDesc desc{
-        .size_bytes = static_cast<u64>(new_cap) * sizeof(GlyphQuad),
-        .usage = ghi::EBufferUsage::FrameBoundStorage,
-        .cpu_visible = true,
-        .debug_name = "iavis_c2d_glyphs",
-    };
-    AU_TRY_DISCARD(ghi::create_buffers(m_device, ghi::span_from({desc}), ghi::span_from({&m_glyphs_buf})));
-    m_glyph_capacity = new_cap;
-
-    const ghi::DescriptorUpdate upd{
-        .table = m_text_table,
-        .binding = 1,
-        .array_element = 0,
-        .buffer = m_glyphs_buf,
-    };
-    ghi::update_descriptor_tables(m_device, ghi::span_from({upd}));
-    return {};
-  }
-
-  auto Canvas2D::ensure_overlay_prim_capacity(u32 required_prims) -> Result<void>
+  auto Canvas2D::draw(const Canvas2DSceneData &scene, DirtyPatches2D &dirty, const Canvas2DFrameParams &params)
+      -> Result<bool>
   {
-    if (required_prims <= m_overlay_prim_capacity)
-      return {};
+    State &state = *m_state;
+    iaghi::Device &device = state.device;
 
-    u32 new_cap = std::max(m_overlay_prim_capacity, INITIAL_OVERLAY_PRIM_CAPACITY);
-    while (new_cap < required_prims && new_cap < MAX_OVERLAY_PRIMS)
-      new_cap = std::min(new_cap * 2u, MAX_OVERLAY_PRIMS);
-
-    if (m_overlay_prims_buf)
+    remove_doubles(dirty.cards);
+    remove_doubles(dirty.markers);
+    remove_doubles(dirty.beziers);
+    remove_doubles(dirty.primitives);
+    if (state.needs_all(scene) || size_of_patches(dirty) > MAX_PATCH_SIZE)
     {
-      // Submitted frames may still read the old buffer and its descriptor sets.
-      ghi::wait_idle(m_device);
-      ghi::destroy_buffers(m_device, ghi::span_from({m_overlay_prims_buf}));
-      m_overlay_prims_buf = nullptr;
-    }
-
-    const ghi::BufferDesc desc{
-        .size_bytes = static_cast<u64>(new_cap) * sizeof(Primitive2D),
-        .usage = ghi::EBufferUsage::FrameBoundStorage,
-        .cpu_visible = true,
-        .debug_name = "iavis_c2d_overlay_prims",
-    };
-    AU_TRY_DISCARD(ghi::create_buffers(m_device, ghi::span_from({desc}), ghi::span_from({&m_overlay_prims_buf})));
-    m_overlay_prim_capacity = new_cap;
-
-    const ghi::DescriptorUpdate upd{
-        .table = m_overlay_prim_table,
-        .binding = 1,
-        .array_element = 0,
-        .buffer = m_overlay_prims_buf,
-    };
-    ghi::update_descriptor_tables(m_device, ghi::span_from({upd}));
-    return {};
-  }
-
-  auto Canvas2D::sync_scene(const Canvas2DSceneData &scene) -> Result<void>
-  {
-    if (!m_device || m_status != 1)
-      return {};
-
-    const u32 c_cap = compute_capacity_with_headroom(static_cast<u32>(scene.cards.size()), 256u);
-    const u32 m_cap = compute_capacity_with_headroom(static_cast<u32>(scene.markers.size()), 1024u);
-    const u32 b_cap = compute_capacity_with_headroom(static_cast<u32>(scene.beziers.size()), 512u);
-    const u32 p_cap = scene.primitives.empty() ? 2u : compute_capacity_with_headroom(static_cast<u32>(scene.primitives.size()), 256u);
-
-    AU_TRY_DISCARD(upload_static_storage_buffer(m_cards_buf, scene.cards.data(), scene.cards.size() * sizeof(Card2D),
-                                                static_cast<usize>(c_cap) * sizeof(Card2D), "iavis_c2d_cards"));
-    AU_TRY_DISCARD(upload_static_storage_buffer(m_markers_buf, scene.markers.data(),
-                                                scene.markers.size() * sizeof(Marker2D),
-                                                static_cast<usize>(m_cap) * sizeof(Marker2D), "iavis_c2d_markers"));
-    AU_TRY_DISCARD(upload_static_storage_buffer(m_beziers_buf, scene.beziers.data(),
-                                                scene.beziers.size() * sizeof(Bezier2D),
-                                                static_cast<usize>(b_cap) * sizeof(Bezier2D), "iavis_c2d_beziers"));
-    AU_TRY_DISCARD(upload_static_storage_buffer(m_prims_buf, scene.primitives.data(),
-                                                scene.primitives.size() * sizeof(Primitive2D),
-                                                static_cast<usize>(p_cap) * sizeof(Primitive2D), "iavis_c2d_prims"));
-
-    m_cards_cap = c_cap;
-    m_markers_cap = m_cap;
-    m_beziers_cap = b_cap;
-    m_prims_cap = p_cap;
-
-    update_scene_descriptor_tables();
-    m_uploaded_generation = scene.generation;
-    return {};
-  }
-
-  auto Canvas2D::prepare_dirty_patches(const Canvas2DSceneData &scene, DirtyPatches2D &dirty,
-                                       u64 staging_slot_offset, au::Vec<PendingCopy> &out_copies) -> bool
-  {
-    out_copies.clear();
-    if (!dirty.has_any())
-      return true;
-
-    const u64 needed_bytes = dedup_and_measure_patches(dirty);
-    if (needed_bytes == 0)
-    {
+      AU_TRY_DISCARD(state.send_scene(scene));
       dirty.clear();
-      return true;
     }
-    if (needed_bytes > PATCH_STAGING_BYTES)
+
+    const bool has_text = params.lod == LodLevel::Full;
+    const bool has_clusters = params.lod == LodLevel::Clusters;
+    const auto clusters = params.clusters.first(has_clusters ? std::min<usize>(params.clusters.size(), MAX_CLUSTER_COUNT) : 0);
+    const auto glyphs = params.glyphs.first(has_text ? std::min<usize>(params.glyphs.size(), MAX_GLYPH_COUNT) : 0);
+    const auto overlays = params.overlay_primitives.first(
+        std::min<usize>(params.overlay_primitives.size(), MAX_OVERLAY_PRIMITIVE_COUNT));
+    AU_TRY_DISCARD(state.grow<GlyphQuad>(state.glyphs, glyphs.size(), 65536, MAX_GLYPH_COUNT, state.tables.text,
+                                         "glyphs"));
+    AU_TRY_DISCARD(state.grow<Primitive2D>(state.overlay_primitives, overlays.size(), 256, MAX_OVERLAY_PRIMITIVE_COUNT,
+                                           state.tables.overlay_primitives, "overlay primitives"));
+
+    auto begun = AU_TRY(device.begin_frame());
+    if (!begun.has_value())
       return false;
+    iaghi::Frame &frame = *begun;
 
-    auto *mapped = static_cast<u8 *>(ghi::map_buffer(m_device, m_patch_staging_buf));
-    if (!mapped)
-      return false;
+    // Now the GPU is done with this frame's part of the buffers.
+    state.copies.clear();
+    u64 patch_offset = MAX_PATCH_SIZE * frame.index();
+    AU_TRY_DISCARD(state.write_patches(state.cards, scene.cards, dirty.cards, patch_offset));
+    AU_TRY_DISCARD(state.write_patches(state.markers, scene.markers, dirty.markers, patch_offset));
+    AU_TRY_DISCARD(state.write_patches(state.beziers, scene.beziers, dirty.beziers, patch_offset));
+    AU_TRY_DISCARD(state.write_patches(state.primitives, scene.primitives, dirty.primitives, patch_offset));
 
-    // Write only this frame's slice; earlier frames may still be copying from theirs.
-    u8 *const base = mapped + staging_slot_offset;
-    u64 cursor = 0;
+    const bool output_is_srgb = is_srgb(device.screen_format());
+    const CameraData camera = camera_data_of(scene, params, output_is_srgb);
+    AU_TRY_DISCARD(device.write_buffer(state.buffers.camera, iaghi::bytes_of(camera)));
+    AU_TRY_DISCARD(device.write_buffer(state.buffers.overlay_wire, iaghi::bytes_of(wire_data_of(params.overlay_wire))));
+    if (!clusters.empty())
+      AU_TRY_DISCARD(device.write_buffer(state.buffers.clusters, iaghi::bytes_of(clusters)));
+    if (!glyphs.empty())
+      AU_TRY_DISCARD(device.write_buffer(state.glyphs.buffer, iaghi::bytes_of(glyphs)));
+    if (!overlays.empty())
+      AU_TRY_DISCARD(device.write_buffer(state.overlay_primitives.buffer, iaghi::bytes_of(overlays)));
 
-    for (usize i = 0; i < dirty.cards.size(); ++i)
+    if (!state.copies.empty())
     {
-      const u32 idx = dirty.cards[i];
-      if (idx >= scene.cards.size() || idx >= m_cards_cap)
-        continue;
-      std::memcpy(base + cursor, &scene.cards[idx], sizeof(Card2D));
-      out_copies.push_back(PendingCopy{
-          .dst = m_cards_buf,
-          .src_offset = staging_slot_offset + cursor,
-          .dst_offset = static_cast<u64>(idx) * sizeof(Card2D),
-          .size = sizeof(Card2D),
-      });
-      cursor += sizeof(Card2D);
+      for (const PendingCopy &copy : state.copies)
+        frame.copy_buffer(state.buffers.patches, copy.destination, copy.size, copy.source_offset,
+                          copy.destination_offset);
+      const iaghi::BufferBarrier after[] = {{.buffer = state.cards.buffer},
+                                            {.buffer = state.markers.buffer},
+                                            {.buffer = state.beziers.buffer},
+                                            {.buffer = state.primitives.buffer}};
+      frame.barrier(after);
     }
+    if (!has_clusters && (camera.card_count > 0 || camera.bezier_count > 0 || camera.prim_count > 0))
+      state.cull(frame, camera);
 
-    for (usize i = 0; i < dirty.markers.size(); ++i)
+    const iaghi::ColorAttachment screen[] = {background_of(params, output_is_srgb)};
+    frame.begin_render_pass({.colors = screen, .depth = iaghi::DepthAttachment{}});
+    if (params.has_grid)
     {
-      const u32 idx = dirty.markers[i];
-      if (idx >= scene.markers.size() || idx >= m_markers_cap)
-        continue;
-      std::memcpy(base + cursor, &scene.markers[idx], sizeof(Marker2D));
-      out_copies.push_back(PendingCopy{
-          .dst = m_markers_buf,
-          .src_offset = staging_slot_offset + cursor,
-          .dst_offset = static_cast<u64>(idx) * sizeof(Marker2D),
-          .size = sizeof(Marker2D),
-      });
-      cursor += sizeof(Marker2D);
+      frame.bind_pipeline(state.pipelines.grid);
+      frame.bind_descriptor_table(0, state.tables.grid);
+      frame.draw(3);
     }
-
-    for (usize i = 0; i < dirty.beziers.size(); ++i)
+    state.draw_lists(frame, camera, params.lod, static_cast<u32>(clusters.size()), static_cast<u32>(glyphs.size()));
+    if (!overlays.empty())
     {
-      const u32 idx = dirty.beziers[i];
-      if (idx >= scene.beziers.size() || idx >= m_beziers_cap)
-        continue;
-      std::memcpy(base + cursor, &scene.beziers[idx], sizeof(Bezier2D));
-      out_copies.push_back(PendingCopy{
-          .dst = m_beziers_buf,
-          .src_offset = staging_slot_offset + cursor,
-          .dst_offset = static_cast<u64>(idx) * sizeof(Bezier2D),
-          .size = sizeof(Bezier2D),
-      });
-      cursor += sizeof(Bezier2D);
+      frame.bind_pipeline(state.pipelines.overlay_primitives);
+      frame.bind_descriptor_table(0, state.tables.overlay_primitives);
+      frame.draw(6, static_cast<u32>(overlays.size()));
     }
-
-    for (usize i = 0; i < dirty.primitives.size(); ++i)
+    if (params.overlay_wire.has_value())
     {
-      const u32 idx = dirty.primitives[i];
-      if (idx >= scene.primitives.size() || idx >= m_prims_cap)
-        continue;
-      std::memcpy(base + cursor, &scene.primitives[idx], sizeof(Primitive2D));
-      out_copies.push_back(PendingCopy{
-          .dst = m_prims_buf,
-          .src_offset = staging_slot_offset + cursor,
-          .dst_offset = static_cast<u64>(idx) * sizeof(Primitive2D),
-          .size = sizeof(Primitive2D),
-      });
-      cursor += sizeof(Primitive2D);
+      // 32 pieces of two triangles.
+      frame.bind_pipeline(state.pipelines.overlay_wire);
+      frame.bind_descriptor_table(0, state.tables.overlay_wire);
+      frame.draw(32 * 6);
     }
-
-    ghi::unmap_buffer(m_device, m_patch_staging_buf);
+    frame.end_render_pass();
+    if (auto ended = std::move(frame).end(); ended.is_err())
+    {
+      // The patches may not have arrived.
+      state.generation = nullopt;
+      return fail(std::move(ended.unwrap_err()));
+    }
     dirty.clear();
     return true;
   }
 
-  auto Canvas2D::resize(u32 fb_w, u32 fb_h) -> void
+  // -----------------------------------------------------------------------------
+  // Canvas2D
+  // -----------------------------------------------------------------------------
+
+  namespace
   {
-    m_fb_w = std::max(1u, fb_w);
-    m_fb_h = std::max(1u, fb_h);
-    if (m_device && m_status == 1)
+    auto device_options_of(const Canvas2DOptions &AU_IN(a) options) -> iaghi::DeviceOptions AU_IN(a)
     {
-      if (auto res = ghi::resize_swapchain(m_device, m_fb_w, m_fb_h); !res)
-        m_last_error = res.error().describe();
-    }
-  }
-
-  auto Canvas2D::render_frame(const Canvas2DSceneData &scene, DirtyPatches2D &dirty, const Canvas2DFrameParams &params)
-      -> i32
-  {
-    if (!m_device || m_status != 1)
-      return 0;
-
-    m_pending_copies.clear();
-
-    // Everything that can destroy or recreate GPU buffers (full scene sync, capacity growth) runs
-    // before begin_frame. Those paths wait for the GPU to go idle first.
-    const bool needs_full_sync = (m_uploaded_generation != scene.generation) || (scene.cards.size() > m_cards_cap) ||
-                                 (scene.markers.size() > m_markers_cap) || (scene.beziers.size() > m_beziers_cap) ||
-                                 (scene.primitives.size() > m_prims_cap);
-
-    bool apply_patches = false;
-    if (needs_full_sync)
-    {
-      if (auto res = sync_scene(scene); !res)
-      {
-        m_last_error = res.error().describe();
-        return 0;
-      }
-      dirty.clear();
-    }
-    else if (dirty.has_any())
-    {
-      if (dedup_and_measure_patches(dirty) > PATCH_STAGING_BYTES)
-      {
-        if (auto res = sync_scene(scene); !res)
-        {
-          m_last_error = res.error().describe();
-          return 0;
-        }
-        dirty.clear();
-      }
-      else
-      {
-        apply_patches = true;
-      }
-    }
-
-    const LodLevel lod = params.lod;
-    const u32 cluster_cnt = static_cast<u32>(std::min<usize>(params.clusters.size(), MAX_CLUSTERS));
-    const u32 glyph_cnt = static_cast<u32>(std::min<usize>(params.glyphs.size(), MAX_VISIBLE_GLYPHS));
-    const u32 overlay_prim_cnt = static_cast<u32>(std::min<usize>(params.overlay_primitives.size(), MAX_OVERLAY_PRIMS));
-
-    if (lod == LodLevel::Lod0_Full && glyph_cnt > 0)
-    {
-      if (auto res = ensure_glyph_buffer_capacity(glyph_cnt); !res)
-      {
-        m_last_error = res.error().describe();
-        return 0;
-      }
-    }
-    if (overlay_prim_cnt > 0)
-    {
-      if (auto res = ensure_overlay_prim_capacity(overlay_prim_cnt); !res)
-      {
-        m_last_error = res.error().describe();
-        return 0;
-      }
-    }
-
-    const ghi::CommandBuffer cmd = ghi::begin_frame(m_device);
-    if (!cmd)
-      return 0; // dirty patches are left untouched and applied on the next frame
-
-    // From here on, write only per-frame data. On Vulkan, begin_frame is what picks this frame's
-    // slot (and waits until the GPU is done with it), so these writes cannot touch data that a
-    // submitted frame is still reading.
-    if (apply_patches)
-    {
-      const u64 slot_offset = static_cast<u64>(ghi::get_active_frame_index(m_device)) * PATCH_STAGING_BYTES;
-      if (!prepare_dirty_patches(scene, dirty, slot_offset, m_pending_copies))
-      {
-        m_pending_copies.clear();
-        m_last_error = "Canvas2D: failed to map the patch staging buffer";
-      }
-    }
-
-    const Camera2D &cam = params.camera;
-    const Aabb2D frustum = cam.visible_bounds(24.0f);
-
-    CameraUniformsGpu u{};
-    u.origin_x = static_cast<f32>(cam.origin_x);
-    u.origin_y = static_cast<f32>(cam.origin_y);
-    u.zoom = cam.zoom;
-    u.viewport_w = cam.viewport_w;
-    u.viewport_h = cam.viewport_h;
-    u.dpr = cam.dpr;
-    u.lod_level = static_cast<u32>(lod);
-    u.card_count = static_cast<u32>(scene.cards.size());
-    u.bezier_count = static_cast<u32>(scene.beziers.size());
-    u.selected_card = params.selected_card;
-    u.hovered_card = params.hovered_card;
-    u.max_vis_cards = MAX_GPU_VIS_CARDS;
-    u.max_vis_markers = MAX_GPU_VIS_MARKERS;
-    u.max_vis_beziers = MAX_GPU_VIS_BEZIERS;
-    u.frustum_min_x = frustum.min_x;
-    u.frustum_min_y = frustum.min_y;
-    u.frustum_max_x = frustum.max_x;
-    u.frustum_max_y = frustum.max_y;
-    u.time_sec = params.time_sec;
-    u.sdf_px_range = get_default_sdf_atlas().px_range;
-    u.selected_bezier = params.selected_bezier;
-    u.hovered_marker = params.hovered_marker;
-    u.snap_marker = params.snap_marker;
-    u.dragging_card = params.dragging_card;
-    u.prim_count = static_cast<u32>(scene.primitives.size());
-    u.max_vis_prims = MAX_GPU_VIS_PRIMS;
-    {
-      const ghi::EFormat fmt = ghi::get_swapchain_format(m_device);
-      u.output_is_srgb = (fmt == ghi::EFormat::R8G8B8A8Srgb || fmt == ghi::EFormat::B8G8R8A8Srgb) ? 1u : 0u;
-    }
-
-    if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_camera_buf))
-    {
-      std::memcpy(ptr, &u, sizeof(u));
-      ghi::unmap_buffer(m_device, m_camera_buf);
-    }
-
-    OverlayWireUniformsGpu ow{};
-    if (params.overlay_wire.active)
-    {
-      ow.x0 = params.overlay_wire.x0;
-      ow.y0 = params.overlay_wire.y0;
-      ow.x1 = params.overlay_wire.x1;
-      ow.y1 = params.overlay_wire.y1;
-      ow.rgba = params.overlay_wire.rgba;
-      ow.is_snapped = params.overlay_wire.snapped ? 1u : 0u;
-      ow.is_active = 1u;
-    }
-    if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_overlay_wire_buf))
-    {
-      std::memcpy(ptr, &ow, sizeof(ow));
-      ghi::unmap_buffer(m_device, m_overlay_wire_buf);
-    }
-
-    if (lod == LodLevel::Lod2_Cluster && cluster_cnt > 0)
-    {
-      if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_clusters_buf))
-      {
-        std::memcpy(ptr, params.clusters.data(), static_cast<usize>(cluster_cnt) * sizeof(Cluster2D));
-        ghi::unmap_buffer(m_device, m_clusters_buf);
-      }
-    }
-
-    if (lod == LodLevel::Lod0_Full && glyph_cnt > 0)
-    {
-      if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_glyphs_buf))
-      {
-        std::memcpy(ptr, params.glyphs.data(), static_cast<usize>(glyph_cnt) * sizeof(GlyphQuad));
-        ghi::unmap_buffer(m_device, m_glyphs_buf);
-      }
-    }
-
-    if (overlay_prim_cnt > 0)
-    {
-      if (void *ptr = ghi::map_frame_bound_buffer(m_device, m_overlay_prims_buf))
-      {
-        std::memcpy(ptr, params.overlay_primitives.data(), static_cast<usize>(overlay_prim_cnt) * sizeof(Primitive2D));
-        ghi::unmap_buffer(m_device, m_overlay_prims_buf);
-      }
-    }
-
-    // -------------------------------------------------------------------------
-    // Step 0: Apply O(dirty) Partial GPU Buffer Patches (BEFORE compute cull!)
-    // -------------------------------------------------------------------------
-    for (usize i = 0; i < m_pending_copies.size(); ++i)
-    {
-      const PendingCopy &c = m_pending_copies[i];
-      ghi::cmd_copy_buffer(cmd, m_patch_staging_buf, c.dst, c.size, c.src_offset, c.dst_offset);
-    }
-
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-    if (!m_pending_copies.empty())
-    {
-      const ghi::BufferBarrier copy_barriers[] = {
-          {.buffer = m_cards_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-          {.buffer = m_markers_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-          {.buffer = m_beziers_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-          {.buffer = m_prims_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
+      return {
+          .app_name = options.app_name,
+          .has_validation = options.has_validation,
+          .width = options.width,
+          .height = options.height,
+          .surface = options.surface,
       };
-      ghi::cmd_pipeline_barrier(cmd, Span<const ghi::BufferBarrier>(copy_barriers), {});
     }
-#endif
+  } // namespace
 
-    // -------------------------------------------------------------------------
-    // Step 1: GPU Compute Frustum Culling Passes (LOD 0 & LOD 1)
-    // -------------------------------------------------------------------------
-    const bool has_retained = (u.card_count > 0 || u.bezier_count > 0 || u.prim_count > 0);
-    if (lod != LodLevel::Lod2_Cluster && has_retained)
-    {
-      // Pass A: Reset indirect draw counts
-      ghi::cmd_begin_pipeline(cmd, m_reset_indirect_pipe);
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_reset_indirect_pipe, m_cull_table);
-      ghi::cmd_dispatch(cmd, 1u, 1u, 1u);
-      ghi::cmd_end_pipeline(cmd, m_reset_indirect_pipe);
-
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-      {
-        const ghi::BufferBarrier reset_b[] = {
-            {.buffer = m_indirect_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralWrite},
-        };
-        ghi::cmd_pipeline_barrier(cmd, Span<const ghi::BufferBarrier>(reset_b), {});
-      }
-#endif
-
-      // Pass B: Cull cards (+ markers), beziers, and retained primitives
-      if (u.card_count > 0)
-      {
-        ghi::cmd_begin_pipeline(cmd, m_cull_cards_pipe);
-        ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_cull_cards_pipe, m_cull_table);
-        ghi::cmd_dispatch(cmd, (u.card_count + 255u) / 256u, 1u, 1u);
-        ghi::cmd_end_pipeline(cmd, m_cull_cards_pipe);
-      }
-      if (u.bezier_count > 0)
-      {
-        ghi::cmd_begin_pipeline(cmd, m_cull_beziers_pipe);
-        ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_cull_beziers_pipe, m_cull_table);
-        ghi::cmd_dispatch(cmd, (u.bezier_count + 255u) / 256u, 1u, 1u);
-        ghi::cmd_end_pipeline(cmd, m_cull_beziers_pipe);
-      }
-      if (u.prim_count > 0)
-      {
-        ghi::cmd_begin_pipeline(cmd, m_cull_prims_pipe);
-        ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_cull_prims_pipe, m_cull_table);
-        ghi::cmd_dispatch(cmd, (u.prim_count + 255u) / 256u, 1u, 1u);
-        ghi::cmd_end_pipeline(cmd, m_cull_prims_pipe);
-      }
-
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-      {
-        const ghi::BufferBarrier cull_b[] = {
-            {.buffer = m_indirect_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralWrite},
-        };
-        ghi::cmd_pipeline_barrier(cmd, Span<const ghi::BufferBarrier>(cull_b), {});
-      }
-#endif
-
-      // Pass C: Clamp indirect counts safely to buffer capacities
-      ghi::cmd_begin_pipeline(cmd, m_clamp_indirect_pipe);
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_clamp_indirect_pipe, m_cull_table);
-      ghi::cmd_dispatch(cmd, 1u, 1u, 1u);
-      ghi::cmd_end_pipeline(cmd, m_clamp_indirect_pipe);
-
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-      {
-        const ghi::BufferBarrier draw_b[] = {
-            {.buffer = m_indirect_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-            {.buffer = m_vis_cards_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-            {.buffer = m_vis_markers_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-            {.buffer = m_vis_beziers_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-            {.buffer = m_vis_prims_buf, .old_state = ghi::EResourceState::GeneralWrite, .new_state = ghi::EResourceState::GeneralRead},
-        };
-        ghi::cmd_pipeline_barrier(cmd, Span<const ghi::BufferBarrier>(draw_b), {});
-      }
-#endif
-    }
-
-    // -------------------------------------------------------------------------
-    // Step 2: Single Dynamic Rendering Pass with D32Sfloat Depth Ordering
-    // -------------------------------------------------------------------------
-    u32 sw_w = m_fb_w;
-    u32 sw_h = m_fb_h;
-    ghi::get_swapchain_extent(m_device, sw_w, sw_h);
-
-    // clear_color is sRGB-encoded like the rest of the palette; an sRGB target wants linear values.
-    f32 clear_rgb[3] = {params.clear_color[0], params.clear_color[1], params.clear_color[2]};
-    if (u.output_is_srgb != 0u)
-    {
-      for (f32 &c : clear_rgb)
-      {
-        c = std::clamp(c, 0.0f, 1.0f);
-        c = (c <= 0.04045f) ? (c / 12.92f) : std::pow((c + 0.055f) / 1.055f, 2.4f);
-      }
-    }
-
-    const ghi::ColorAttachment color_att{
-        .texture = nullptr,
-        .resolve_target = nullptr,
-        .clear_color = {clear_rgb[0], clear_rgb[1], clear_rgb[2], params.clear_color[3]},
-        .load_op_clear = true,
-        .store_op_store = true,
-    };
-
-    const ghi::DepthAttachment depth_att{
-        .texture = nullptr,
-        .clear_depth = 1.0f,
-        .load_op_clear = true,
-        .store_op_store = false,
-    };
-
-    const ghi::RenderingInfo render_info{
-        .width = sw_w,
-        .height = sw_h,
-        .color_attachments = Span<const ghi::ColorAttachment>(&color_att, 1),
-        .depth_attachment = &depth_att,
-    };
-
-    ghi::cmd_begin_rendering(m_device, cmd, render_info);
-    ghi::cmd_set_viewport(cmd, 0.0f, 0.0f, static_cast<f32>(sw_w), static_cast<f32>(sw_h));
-    ghi::cmd_set_scissor(cmd, 0, 0, static_cast<i32>(sw_w), static_cast<i32>(sw_h));
-
-    // 0. Infinite procedural dot grid
-    if (params.draw_grid)
-    {
-      ghi::cmd_begin_pipeline(cmd, m_grid_pipe);
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_grid_pipe, m_grid_table);
-      ghi::cmd_draw(cmd, 3u, 1u, 0u, 0u);
-      ghi::cmd_end_pipeline(cmd, m_grid_pipe);
-    }
-
-    if (lod == LodLevel::Lod2_Cluster)
-    {
-      if (cluster_cnt > 0)
-      {
-        ghi::cmd_begin_pipeline(cmd, m_cluster_pipe);
-        ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_cluster_pipe, m_cluster_table);
-        ghi::cmd_draw(cmd, 6u, cluster_cnt, 0u, 0u);
-        ghi::cmd_end_pipeline(cmd, m_cluster_pipe);
-      }
-    }
-    else
-    {
-      if (u.bezier_count > 0)
-      {
-        ghi::cmd_begin_pipeline(cmd, m_bezier_pipe);
-        ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_bezier_pipe, m_bezier_table);
-        ghi::cmd_draw_indirect(cmd, m_indirect_buf, 8u * sizeof(u32), 1u, 16u);
-        ghi::cmd_end_pipeline(cmd, m_bezier_pipe);
-      }
-
-      if (u.prim_count > 0)
-      {
-        ghi::cmd_begin_pipeline(cmd, m_prim_pipe);
-        ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_prim_pipe, m_prim_table);
-        ghi::cmd_draw_indirect(cmd, m_indirect_buf, 12u * sizeof(u32), 1u, 16u);
-        ghi::cmd_end_pipeline(cmd, m_prim_pipe);
-      }
-
-      if (u.card_count > 0)
-      {
-        ghi::cmd_begin_pipeline(cmd, m_card_pipe);
-        ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_card_pipe, m_card_table);
-        ghi::cmd_draw_indirect(cmd, m_indirect_buf, 0u, 1u, 16u);
-        ghi::cmd_end_pipeline(cmd, m_card_pipe);
-      }
-
-      if (lod == LodLevel::Lod0_Full)
-      {
-        if (u.card_count > 0)
-        {
-          ghi::cmd_begin_pipeline(cmd, m_marker_pipe);
-          ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_marker_pipe, m_marker_table);
-          ghi::cmd_draw_indirect(cmd, m_indirect_buf, 4u * sizeof(u32), 1u, 16u);
-          ghi::cmd_end_pipeline(cmd, m_marker_pipe);
-        }
-
-        if (glyph_cnt > 0)
-        {
-          ghi::cmd_begin_pipeline(cmd, m_text_pipe);
-          ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_text_pipe, m_text_table);
-          ghi::cmd_draw(cmd, 6u, glyph_cnt, 0u, 0u);
-          ghi::cmd_end_pipeline(cmd, m_text_pipe);
-        }
-      }
-    }
-
-    // Immediate-mode overlays (rendered on top regardless of LOD)
-    if (overlay_prim_cnt > 0)
-    {
-      ghi::cmd_begin_pipeline(cmd, m_overlay_prim_pipe);
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_overlay_prim_pipe, m_overlay_prim_table);
-      ghi::cmd_draw(cmd, 6u, overlay_prim_cnt, 0u, 0u);
-      ghi::cmd_end_pipeline(cmd, m_overlay_prim_pipe);
-    }
-
-    if (ow.is_active != 0u)
-    {
-      ghi::cmd_begin_pipeline(cmd, m_overlay_wire_pipe);
-      ghi::cmd_bind_frame_bound_descriptor_table(cmd, 0, m_overlay_wire_pipe, m_overlay_wire_table);
-      ghi::cmd_draw(cmd, 32u * 6u, 1u, 0u, 0u);
-      ghi::cmd_end_pipeline(cmd, m_overlay_wire_pipe);
-    }
-
-    ghi::cmd_end_rendering(cmd);
-    ghi::end_frame(m_device);
-    return 1;
+  Canvas2D::Canvas2D(State state) : m_state(make_box<State>(std::move(state)))
+  {
   }
 
-  auto Canvas2D::shutdown() -> void
+  Canvas2D::Canvas2D(Canvas2D &&) noexcept = default;
+  auto Canvas2D::operator=(Canvas2D &&) noexcept -> Canvas2D & = default;
+  Canvas2D::~Canvas2D() = default;
+
+  auto Canvas2D::create(const Canvas2DOptions &options) -> Result<Canvas2D>
   {
-    if (!m_device)
-      return;
+    auto device = AU_TRY(iaghi::Device::create(device_options_of(options)));
+    auto state = AU_TRY(State::create(std::move(device)));
+    return Canvas2D(std::move(state));
+  }
 
-    // Nothing below may be destroyed while a submitted frame can still use it.
-    ghi::wait_idle(m_device);
+  auto Canvas2D::create_async(const Canvas2DOptions &options, Function<auto(Result<Canvas2D>)->void> on_done) -> void
+  {
+    iaghi::Device::create_async(device_options_of(options),
+                                [on_done = std::move(on_done)](Result<iaghi::Device> device) mutable {
+                                  if (device.is_err())
+                                  {
+                                    on_done(fail(std::move(device.unwrap_err())));
+                                    return;
+                                  }
+                                  auto state = State::create(std::move(device.unwrap()));
+                                  if (state.is_err())
+                                  {
+                                    on_done(fail(std::move(state.unwrap_err())));
+                                    return;
+                                  }
+                                  on_done(Canvas2D(std::move(state.unwrap())));
+                                });
+  }
 
-    ghi::destroy_pipeline(m_device, m_reset_indirect_pipe);
-    ghi::destroy_pipeline(m_device, m_cull_cards_pipe);
-    ghi::destroy_pipeline(m_device, m_cull_beziers_pipe);
-    ghi::destroy_pipeline(m_device, m_cull_prims_pipe);
-    ghi::destroy_pipeline(m_device, m_clamp_indirect_pipe);
-    ghi::destroy_pipeline(m_device, m_grid_pipe);
-    ghi::destroy_pipeline(m_device, m_cluster_pipe);
-    ghi::destroy_pipeline(m_device, m_bezier_pipe);
-    ghi::destroy_pipeline(m_device, m_prim_pipe);
-    ghi::destroy_pipeline(m_device, m_card_pipe);
-    ghi::destroy_pipeline(m_device, m_marker_pipe);
-    ghi::destroy_pipeline(m_device, m_text_pipe);
-    ghi::destroy_pipeline(m_device, m_overlay_wire_pipe);
-    ghi::destroy_pipeline(m_device, m_overlay_prim_pipe);
+  auto Canvas2D::resize(u32 width, u32 height) -> Result<void>
+  {
+    return m_state->device.resize(width, height);
+  }
 
-    ghi::destroy_binding_layouts(m_device, ghi::span_from({m_cull_layout, m_grid_layout, m_single_storage_layout,
-                                                           m_indexed_storage_layout, m_text_layout,
-                                                           m_overlay_wire_layout}));
-    ghi::destroy_samplers(m_device, ghi::span_from({m_atlas_sampler}));
-    ghi::destroy_images(m_device, ghi::span_from({m_atlas_image}));
-    ghi::destroy_buffers(
-        m_device,
-        ghi::span_from({m_camera_buf, m_overlay_wire_buf, m_patch_staging_buf, m_indirect_buf, m_vis_cards_buf,
-                        m_vis_markers_buf, m_vis_beziers_buf, m_vis_prims_buf, m_clusters_buf, m_glyphs_buf,
-                        m_overlay_prims_buf, m_cards_buf, m_markers_buf, m_beziers_buf, m_prims_buf}));
+  auto Canvas2D::screen_size() const -> iaghi::Size
+  {
+    return m_state->device.screen_size();
+  }
 
-#if !defined(__EMSCRIPTEN__) && !defined(IAVIS_BACKEND_WEBGPU)
-    if (m_owns_ghi_utils)
-    {
-      ghi::utils::shutdown(m_device);
-      m_owns_ghi_utils = false;
-    }
-#endif
+  auto Canvas2D::screen_format() const -> iaghi::Format
+  {
+    return m_state->device.screen_format();
+  }
 
-    if (m_owns_device)
-    {
-      ghi::destroy_device(m_device);
-      m_owns_device = false;
-    }
-
-    m_device = nullptr;
-    m_status = 0;
+  auto Canvas2D::read_screen_into(Span<u8> out) -> Result<void>
+  {
+    return m_state->device.read_screen_into(out);
   }
 } // namespace iavis
